@@ -91,8 +91,9 @@ function rewriteHref(rawHref, sourcePage) {
   return rawHref;
 }
 
-function renderInline(text, sourcePage) {
-  const placeholders = [];
+function renderInline(text, sourcePage, sharedPlaceholders = null) {
+  const isRoot = sharedPlaceholders === null;
+  const placeholders = sharedPlaceholders ?? [];
   const stash = (html) => {
     const idx = placeholders.length;
     placeholders.push(html);
@@ -126,7 +127,7 @@ function renderInline(text, sourcePage) {
     const relAttr = isExternal ? ' rel="noopener noreferrer"' : "";
     const titleAttr = title ? ` title="${escapeAttr(title)}"` : "";
     return stash(
-      `<a href="${escapeAttr(href)}"${titleAttr}${relAttr}>${renderInline(label, sourcePage)}</a>`
+      `<a href="${escapeAttr(href)}"${titleAttr}${relAttr}>${renderInline(label, sourcePage, placeholders)}</a>`
     );
   });
 
@@ -143,12 +144,20 @@ function renderInline(text, sourcePage) {
   out = out.replace(/\*\*([^*\n]+?)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, "$1<em>$2</em>");
 
-  // Restore placeholders (handle nested inline placeholders if any)
-  let prev;
-  do {
-    prev = out;
-    out = out.replace(/\u0000PH(\d+)\u0000/g, (_, idx) => placeholders[Number(idx)]);
-  } while (out !== prev);
+  // Restore placeholders only at the root call so nested link labels preserve outer code spans.
+  if (isRoot) {
+    let prev;
+    do {
+      prev = out;
+      out = out.replace(/\u0000PH(\d+)\u0000/g, (_, idx) => {
+        const value = placeholders[Number(idx)];
+        if (value === undefined) {
+          throw new Error(`Missing inline placeholder ${idx}`);
+        }
+        return value;
+      });
+    } while (out !== prev);
+  }
 
   return out;
 }
