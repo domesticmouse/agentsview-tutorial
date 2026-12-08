@@ -1,11 +1,34 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
 const DOCS_DIR = path.join(ROOT_DIR, "docs");
+const NOTES_DIR = path.join(ROOT_DIR, "notes");
+const NOTES_SCREENSHOTS_DIR = path.join(NOTES_DIR, "screenshots");
+const NOTES_ARTIFACTS_DIR = path.join(NOTES_DIR, "artifacts");
 const SITE_DIR = path.join(ROOT_DIR, "_site");
+const FORK_BLOB_BASE = "https://github.com/domesticmouse/agentsview/blob/main/";
+
+function artifactSlug(filename) {
+  return filename
+    .replace(/\.md$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+function relativeRouteHref(fromUrlDir, targetUrlPath, fragment = "") {
+  const relative = path.posix.relative(fromUrlDir, targetUrlPath);
+  const base = relative ? `${relative}/` : "./";
+  return `${base}${fragment}`;
+}
+
+function relativeFileHref(fromUrlDir, targetFilePath, fragment = "") {
+  const relative = path.posix.relative(fromUrlDir, targetFilePath);
+  return `${relative}${fragment}`;
+}
 
 const ALERT_TYPES = new Set(["NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION"]);
 
@@ -54,11 +77,18 @@ function slugifyHeading(rawText, slugCounts) {
 }
 
 function rewriteHref(rawHref, sourcePage) {
-  if (
-    !rawHref ||
-    rawHref.startsWith("#") ||
-    /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(rawHref)
-  ) {
+  if (!rawHref || rawHref.startsWith("#")) {
+    return rawHref;
+  }
+
+  if (sourcePage.isArtifact && rawHref.startsWith("file://")) {
+    const match = rawHref.match(/^file:\/\/\/.*?\/agentsview\/([^#]+)(#.*)?$/);
+    if (match) {
+      return `${FORK_BLOB_BASE}${match[1]}${match[2] ?? ""}`;
+    }
+  }
+
+  if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(rawHref)) {
     return rawHref;
   }
 
@@ -74,18 +104,33 @@ function rewriteHref(rawHref, sourcePage) {
   const resolvedSource = path.posix.normalize(path.posix.join(sourceDir, pathPart));
 
   if (resolvedSource === "README.md") {
-    const targetUrlPath = "/";
-    const relative = path.posix.relative(sourcePage.urlDir, targetUrlPath);
-    const base = relative ? `${relative}/` : "./";
-    return `${base}${fragment}`;
+    return relativeRouteHref(sourcePage.urlDir, "/", fragment);
   }
 
   if (resolvedSource.startsWith("docs/") && resolvedSource.endsWith(".md")) {
     const slug = resolvedSource.slice("docs/".length, -".md".length);
-    const targetUrlPath = `/${slug}/`;
-    const relative = path.posix.relative(sourcePage.urlDir, targetUrlPath);
-    const base = relative ? `${relative}/` : "./";
-    return `${base}${fragment}`;
+    return relativeRouteHref(sourcePage.urlDir, `/${slug}/`, fragment);
+  }
+
+  if (resolvedSource.startsWith("notes/screenshots/")) {
+    const assetName = resolvedSource.slice("notes/screenshots/".length);
+    return relativeFileHref(sourcePage.urlDir, `/screenshots/${assetName}`, fragment);
+  }
+
+  if (resolvedSource.startsWith("notes/artifacts/") && resolvedSource.endsWith(".md")) {
+    const artifactName = resolvedSource.slice("notes/artifacts/".length);
+    return relativeRouteHref(
+      sourcePage.urlDir,
+      `/artifacts/${artifactSlug(artifactName)}/`,
+      fragment
+    );
+  }
+
+  if (sourcePage.isArtifact) {
+    const repoRelPath = path.posix.normalize(path.posix.join("docs/designs", pathPart));
+    if (!repoRelPath.startsWith("..")) {
+      return `${FORK_BLOB_BASE}${repoRelPath}${fragment}`;
+    }
   }
 
   return rawHref;
@@ -115,6 +160,19 @@ function renderInline(text, sourcePage, sharedPlaceholders = null) {
   out = out.replace(/\\([\\`*_{}[\]()#+\-.!|>])/g, (_, ch) =>
     stash(escapeHtml(ch))
   );
+
+  // Inline Markdown images ![alt](href)
+  out = out.replace(/!\[([^\]]*)\]\(([^)\s]+(?:\s+"[^"]*")?)\)/g, (_, alt, rawTarget) => {
+    const spaceIdx = rawTarget.search(/\s+"/);
+    const rawHref = spaceIdx >= 0 ? rawTarget.slice(0, spaceIdx) : rawTarget;
+    const title =
+      spaceIdx >= 0 ? rawTarget.slice(spaceIdx).trim().slice(1, -1) : "";
+    const src = rewriteHref(rawHref, sourcePage);
+    const titleAttr = title ? ` title="${escapeAttr(title)}"` : "";
+    return stash(
+      `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}"${titleAttr} loading="lazy">`
+    );
+  });
 
   // Markdown links [label](href)
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+(?:\s+"[^"]*")?)\)/g, (_, label, rawTarget) => {
@@ -230,6 +288,7 @@ function isBlockStart(lines, idx) {
   if (/^\s{0,3}#{1,6}\s+/.test(line)) return true;
   if (/^\s{0,3}>/.test(line)) return true;
   if (isHorizontalRule(line)) return true;
+  if (/^\s{0,3}!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*$/.test(line)) return true;
   if (matchListLine(line)) return true;
   if (
     line.includes("|") &&
@@ -403,6 +462,29 @@ function parseBlocks(markdown, sourcePage, state) {
       continue;
     }
 
+    // Standalone image figure
+    const imgMatch = line.match(/^\s{0,3}!\[([^\]]*)\]\(([^)\s]+(?:\s+"[^"]*")?)\)\s*$/);
+    if (imgMatch) {
+      const alt = imgMatch[1];
+      const rawTarget = imgMatch[2];
+      const spaceIdx = rawTarget.search(/\s+"/);
+      const rawHref = spaceIdx >= 0 ? rawTarget.slice(0, spaceIdx) : rawTarget;
+      const title =
+        spaceIdx >= 0 ? rawTarget.slice(spaceIdx).trim().slice(1, -1) : "";
+      const src = rewriteHref(rawHref, sourcePage);
+      const caption = title || alt;
+      blocks.push(
+        `<figure class="screenshot">` +
+          `<a href="${escapeAttr(src)}" target="_blank" rel="noopener noreferrer">` +
+          `<img src="${escapeAttr(src)}" alt="${escapeAttr(alt)}" loading="lazy">` +
+          `</a>` +
+          (caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : "") +
+          `</figure>`
+      );
+      i += 1;
+      continue;
+    }
+
     // Paragraph
     const paraLines = [line.trim()];
     i += 1;
@@ -492,8 +574,12 @@ function parseList(lines, startIndex, baseIndent, ordered, sourcePage, state) {
 
 function buildHtmlDocument({ page, bodyHtml, title, toc }) {
   const isHome = page.urlDir === "/";
-  const homeHref = isHome ? "./" : "../";
-  const tutorialHref = isHome ? "tutorial/" : "./";
+  const isTutorial = page.urlDir === "/tutorial/";
+  const homeHref = relativeRouteHref(page.urlDir, "/");
+  const tutorialHref = relativeRouteHref(page.urlDir, "/tutorial/");
+  const artifactBanner = page.isArtifact
+    ? `<div class="artifact-banner" role="note">Preserved run-through artifact: <code>${escapeHtml(page.artifactFilename)}</code> · <a href="${escapeAttr(tutorialHref)}">Back to Full Tutorial</a></div>`
+    : "";
 
   const tocItems = toc
     .map(
@@ -926,6 +1012,43 @@ function buildHtmlDocument({ page, bodyHtml, title, toc }) {
       text-align: center;
     }
 
+    .screenshot {
+      margin: 1.5rem 0;
+      padding: 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+
+    .screenshot a {
+      display: block;
+    }
+
+    .screenshot img {
+      display: block;
+      max-inline-size: 100%;
+      block-size: auto;
+      margin-inline: auto;
+      border-radius: 4px;
+    }
+
+    .screenshot figcaption {
+      margin-block-start: 0.6rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-align: center;
+    }
+
+    .artifact-banner {
+      margin-block-end: 1.5rem;
+      padding: 0.75rem 1rem;
+      border: 1px solid var(--border);
+      border-inline-start: 4px solid var(--accent);
+      border-radius: 6px;
+      background: var(--surface);
+      font-size: 0.92rem;
+    }
+
     .toc {
       position: sticky;
       inset-block-start: 4.5rem;
@@ -994,7 +1117,7 @@ function buildHtmlDocument({ page, bodyHtml, title, toc }) {
       .site-nav a[aria-current="page"] {
         border-block-end: 3px solid Highlight;
       }
-      .callout, .code-block, .table-wrapper, .toc, .mermaid {
+      .callout, .code-block, .table-wrapper, .toc, .mermaid, .screenshot, .artifact-banner {
         border: 1px solid CanvasText;
       }
     }
@@ -1009,7 +1132,7 @@ function buildHtmlDocument({ page, bodyHtml, title, toc }) {
       <nav class="site-nav" aria-label="Primary">
         <ul>
           <li><a href="${escapeAttr(homeHref)}"${isHome ? ' aria-current="page"' : ""}>Overview</a></li>
-          <li><a href="${escapeAttr(tutorialHref)}"${!isHome ? ' aria-current="page"' : ""}>Full Tutorial</a></li>
+          <li><a href="${escapeAttr(tutorialHref)}"${isTutorial ? ' aria-current="page"' : ""}>Full Tutorial</a></li>
           <li><a href="https://github.com/kenn-io/agentsview" rel="noopener noreferrer">Upstream Repo</a></li>
         </ul>
       </nav>
@@ -1018,6 +1141,7 @@ function buildHtmlDocument({ page, bodyHtml, title, toc }) {
 
   <div class="page-shell${toc.length > 0 ? " has-toc" : ""}">
     <main id="main-content" class="content">
+      ${artifactBanner}
       ${bodyHtml}
     </main>
     ${tocAside}
@@ -1104,10 +1228,40 @@ async function collectPages() {
       outFile: path.join(SITE_DIR, slug, "index.html"),
     });
   }
+
+  const artifactEntries = await readdir(NOTES_ARTIFACTS_DIR, { withFileTypes: true });
+  for (const entry of artifactEntries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+    const slug = artifactSlug(entry.name);
+    pages.push({
+      relSource: `notes/artifacts/${entry.name}`,
+      absSource: path.join(NOTES_ARTIFACTS_DIR, entry.name),
+      urlDir: `/artifacts/${slug}/`,
+      outFile: path.join(SITE_DIR, "artifacts", slug, "index.html"),
+      isArtifact: true,
+      artifactFilename: entry.name,
+    });
+  }
   return pages;
 }
 
-function verifyGeneratedLinks(renderedPages) {
+async function copyScreenshots() {
+  const outScreenshotsDir = path.join(SITE_DIR, "screenshots");
+  await mkdir(outScreenshotsDir, { recursive: true });
+  const entries = await readdir(NOTES_SCREENSHOTS_DIR, { withFileTypes: true });
+  const assetPaths = new Set();
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!entry.isFile()) continue;
+    await copyFile(
+      path.join(NOTES_SCREENSHOTS_DIR, entry.name),
+      path.join(outScreenshotsDir, entry.name)
+    );
+    assetPaths.add(`/screenshots/${entry.name}`);
+  }
+  return assetPaths;
+}
+
+function verifyGeneratedLinks(renderedPages, assetPaths) {
   const validRoutes = new Map();
   for (const p of renderedPages) {
     const allIds = new Set(p.headingIds);
@@ -1121,6 +1275,7 @@ function verifyGeneratedLinks(renderedPages) {
   }
 
   let linkCount = 0;
+  let imageCount = 0;
   const failures = [];
 
   for (const { page, html } of renderedPages) {
@@ -1144,14 +1299,18 @@ function verifyGeneratedLinks(renderedPages) {
       const rawPath = hashIdx >= 0 ? href.slice(0, hashIdx) : href;
       const fragment = hashIdx >= 0 ? href.slice(hashIdx + 1) : "";
 
-      let resolvedRoute;
-      if (!rawPath || rawPath === "./") {
-        resolvedRoute = page.urlDir;
-      } else {
-        resolvedRoute = path.posix.normalize(path.posix.join(page.urlDir, rawPath));
-        if (!resolvedRoute.endsWith("/") && !resolvedRoute.endsWith(".html")) {
-          resolvedRoute += "/";
-        }
+      const normalizedPath =
+        !rawPath || rawPath === "./"
+          ? page.urlDir
+          : path.posix.normalize(path.posix.join(page.urlDir, rawPath));
+
+      if (assetPaths.has(normalizedPath)) {
+        continue;
+      }
+
+      let resolvedRoute = normalizedPath;
+      if (!resolvedRoute.endsWith("/") && !resolvedRoute.endsWith(".html")) {
+        resolvedRoute += "/";
       }
 
       const targetIds = validRoutes.get(resolvedRoute);
@@ -1168,13 +1327,34 @@ function verifyGeneratedLinks(renderedPages) {
         );
       }
     }
+
+    const imgRegex = /<img\b[^>]*\bsrc="([^"]*)"/g;
+    let imgMatch;
+    while ((imgMatch = imgRegex.exec(html)) !== null) {
+      const src = imgMatch[1];
+      if (!src) continue;
+      if (src.startsWith("file://")) {
+        failures.push(`${page.relSource}: forbidden file:// image src (${src})`);
+        continue;
+      }
+      if (/^https?:\/\//i.test(src) || src.startsWith("data:")) {
+        continue;
+      }
+      imageCount += 1;
+      const resolvedAsset = path.posix.normalize(path.posix.join(page.urlDir, src));
+      if (!assetPaths.has(resolvedAsset)) {
+        failures.push(
+          `${page.relSource}: broken image src "${src}" (resolved "${resolvedAsset}")`
+        );
+      }
+    }
   }
 
   if (failures.length > 0) {
     throw new Error(`Link verification failed:\n- ${failures.join("\n- ")}`);
   }
 
-  return linkCount;
+  return { linkCount, imageCount };
 }
 
 async function main() {
@@ -1182,6 +1362,7 @@ async function main() {
   await mkdir(SITE_DIR, { recursive: true });
   await writeFile(path.join(SITE_DIR, ".nojekyll"), "", "utf8");
 
+  const assetPaths = await copyScreenshots();
   const pages = await collectPages();
   const renderedPages = [];
   let totalMermaid = 0;
@@ -1211,9 +1392,9 @@ async function main() {
     renderedPages.push({ page, html: fullHtml, headingIds: state.headingIds });
   }
 
-  const verifiedLinks = verifyGeneratedLinks(renderedPages);
+  const { linkCount, imageCount } = verifyGeneratedLinks(renderedPages, assetPaths);
   console.log(
-    `Built ${renderedPages.length} HTML pages in _site/ (verified ${verifiedLinks} internal links, ${totalMermaid} Mermaid diagrams, 0 broken).`
+    `Built ${renderedPages.length} HTML pages in _site/ (${assetPaths.size} screenshots copied, ${imageCount} image refs, ${linkCount} internal links, ${totalMermaid} Mermaid diagrams, 0 broken).`
   );
 }
 

@@ -1,651 +1,404 @@
-# Adapting AgentsView for Google Antigravity with EGM
+# Teaching Antigravity to Read Its Own Traces with AgentsView and EGM
 
-This tutorial walks through adapting [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) for Google Antigravity—from cloning the upstream repository to running a working `agentsview` MCP server with full prompt rendering (inline quotes, `@` mentions, and `/` command chips)—using the full **Elephant-Goldfish Model (EGM)** workflow.
+The joy of pointing a local observability tool at your coding agent is watching all those hidden tool calls, token counts, and subagent fans light up in a clean web UI. The frustration is realising five minutes later that while *you* can inspect those traces in a browser, the agent itself is still flying blind—or, at best, peeking through a five-tool memory keyhole (`agentsview mcp --profile memory`) that cannot read tool calls, file edits, subagent trees, usage costs, or quality signals.
 
-Every codebase path, symbol name, test command, and runtime gotcha in this guide comes from the real adaptation of `agentsview`. The workflow itself shows how to structure that work with EGM so architectural contracts (`EGM.md`) actually drive design, review, implementation, and maintenance instead of sitting unread on disk.
+This tutorial walks through a real, unfiltered run-through of fixing that gap in [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) using Google Antigravity and the **Elephant-Goldfish Model (EGM)**—from bootstrapping 152 `EGM.md` architectural contracts, through an abandoned brainstorm, a mid-draft design reversal, a five-stage Goldfish review whose top blocker we cheerfully ignored, and an implementation that revealed an unexpected twist the moment we restarted the MCP server.
 
----
-
-## Why Full EGM Utilization Matters (and How `EGM.md` Gets Used)
-
-When you run `/egm-bootstrap` alone with `target_filename="EGM.md"`, the skill generates directory-level **Peanuts** (leaf package contracts) and **Hay** (parent/root blueprints). However, Antigravity does **not** automatically load `EGM.md` files into context—it auto-loads `AGENTS.md`, `GEMINI.md`, and `.agents/rules/`. Without wiring EGM's navigation and review loop into your workflow, subsequent sessions will ignore those contracts and grep raw source files from scratch.
-
-Full EGM utilization closes that loop through three concrete mechanisms:
-
-1. **Wire the Elephant context loader**: Create a project context skill (`.agents/skills/agentsview-elephant/SKILL.md`) paired with a concise workspace rule in `AGENTS.md` (or `.agents/rules/`) telling Antigravity to walk root `EGM.md` -> child `EGM.md` contracts -> `docs/designs/SITEMAP.md` before searching raw files.
-2. **Link `EGM.md` contracts inside design specs for Goldfish review**: During `/egm-draft`, include relative Markdown links to the relevant `EGM.md` contracts in `docs/designs/<feature>.md`. When you run `/egm-review`, Step 1.3 automatically resolves every in-workspace relative link in the design doc and feeds those `EGM.md` files into `GoldfishContext` for Stages 5, 7, 8, and 9.
-3. **Close each implementation cycle with `/egm-drift-report`**: After code lands, run `/egm-drift-report` against both `docs/designs/` and the modified directories' `EGM.md` contracts so contracts stay accurate for the next cycle.
-
-> [!NOTE]
-> **EGM pragmatism rule:** EGM is meant to catch architectural mistakes before you write multi-layer code—not slow down trivial edits. Use direct prompts for one-shot tasks (such as updating `README.md` or rebuilding a binary), and enter the full EGM design-and-review loop when a change spans multiple subsystems, schemas, or compatibility boundaries.
-
----
-
-## Introduction: What Upstream Provides vs. What You Add
-
-Upstream `kenn-io/agentsview` already ships a strong foundation:
-
-- **Local SQLite + FTS5 archive** and background sync daemon.
-- **Embedded Svelte web UI** served by the Go binary.
-- **Initial Antigravity parser support** (protobuf decoding for Antigravity session `steps` and brain transcripts).
-- **MCP server** (`agentsview mcp`) supporting both Stdio and Streamable HTTP (`mcp.NewStreamableHTTPHandler`).
-- **First-party memory plugin** (`plugins/agentsview-memory/`) targeting Claude Code and Codex.
-
-However, out of the box, upstream has several gaps when used inside Google Antigravity:
-
-| Area | Upstream State | What You Add in This Tutorial |
-| :--- | :--- | :--- |
-| **EGM Contracts & Design Specs** | No EGM codebase map or design specs | 152 `EGM.md` Peanuts/Hay, `.agents/skills/agentsview-elephant/SKILL.md`, `AGENTS.md` pointer, `docs/designs/SITEMAP.md`, `antigravity-native-support.md`, `antigravity-prompt-rendering.md` |
-| **Memory Plugin** | `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.mcp.json`, nested `hooks/hooks.json` | Native root `plugin.json`, `mcp_config.json`, flat root `hooks.json` |
-| **Hook Contract** | Empty stdout on `SessionStart` | JSON `{}` stdout from `session-start.sh` and `memory session-start --hook` |
-| **CLI Setup & Skills** | Supports only `claude` and `codex` | `HarnessAgy` (`~/.gemini/config/skills` and `.agents/skills`), `agent setup --agent agy`, and `doctor memory` checks |
-| **User Prompt Parsing** | `antigravityUserInputText` returns on the first non-empty text chunk, dropping quotes, `@` mentions, and trailing text | Full `items` reconstruction (`antigravityPromptBuilder`, `antigravityScopeItemText`), CLI metadata expansion, and `dataVersion` `209` -> `210` upgrade |
-| **Frontend Rendering** | Plain Markdown rendering without prompt token chips | `.prompt-chip--command`, `.prompt-chip--mention`, and user blockquote styling |
-
-### End-to-End Workflow
+Every commit hash, token count, cost figure, screenshot, and artifact in this guide comes straight from the `2026-12-08` execution traces recorded by `agentsview` itself.
 
 ```mermaid
 flowchart TD
-  S1["Step 1: Clone, /egm-bootstrap (EGM.md)<br/>+ Wire Elephant Skill + Fork"] --> S2["Step 2: Cycle 1 Audit & Brainstorm<br/>(/agentsview-elephant + /agy-customizations + /egm-brainstorm)"]
-  S2 --> S3["Step 3: Cycle 1 Spec & Goldfish Review<br/>(/egm-draft + /egm-review + /egm-resolve)"]
-  S3 --> S4["Step 4: Implement Native Support, Install,<br/>Update README.md & /egm-drift-report"]
-  S4 --> S5["Step 5: Live-Debug Prompt Truncation<br/>(Built-in Browser + Triage Multi-Layer Scope)"]
-  S5 --> S6["Step 6: Cycle 2 EGM & 4-Layer Fix<br/>(/egm-brainstorm -> /egm-draft -> /egm-review -> Code & Drift)"]
-  S6 --> S7["Step 7: Rebuild, Atomic Install<br/>& Refresh Stdio MCP Server (209 -> 210)"]
+  S1["Step 1: Install AgentsView<br/>(agentsview serve + inspect traces)"] --> S2["Step 2: /egm-bootstrap<br/>(152 EGM.md + 39 drift fixes)"]
+  S2 --> S3["Step 3: Wire Elephant & Fork<br/>(SKILL.md + AGENTS.md + rebase + gh fork)"]
+  S3 --> S4["Step 4: Interop Audit, Brainstorm & Draft<br/>(bc98d201 abandoned -> a53f98a1 spec)"]
+  S4 --> S5["Step 5: Five-Stage Goldfish Review<br/>(/egm-review + Blocker #1 warning)"]
+  S5 --> S6["Step 6: Implement & Install<br/>(ba5feb792 + make build-release)"]
+  S6 --> S7["Step 7: Project Plugin & Trace Review<br/>(API v54/v55 + agentsview-traces_agentsview)"]
 ```
 
-### Summary of Steps
+### Summary of the Journey
 
-| Step | Key Commands / Prompts | Main Artifacts Changed | Verification Checkpoint |
+| Step | What Happened | Key Output / Commit | Trace Highlights |
 | :--- | :--- | :--- | :--- |
-| **1** | `/egm-bootstrap` (`EGM.md`), wire `agentsview-elephant`, `gh` fork | 152 `EGM.md` contracts, `.agents/skills/agentsview-elephant/SKILL.md`, `AGENTS.md`, `docs/designs/SITEMAP.md` | `go test -tags fts5 ./docs ./internal/skills/...` passes; zero drift; clean rebase & push |
-| **2** | `/agentsview-elephant`, `/agy-customizations` audit, `/egm-brainstorm` | Read-only interop report + `concepts_brief.md` | Staging trap, hook schema, and 7-lens Goldfish trade-offs captured |
-| **3** | `/egm-draft`, `/egm-review docs/designs/antigravity-native-support.md`, `/egm-resolve` | `docs/designs/antigravity-native-support.md` + `SITEMAP.md` + review reports | Converged Goldfish review with linked `EGM.md` contracts in `GoldfishContext` |
-| **4** | Implement spec, build/install, `README.md`, `/egm-drift-report` | `plugins/agentsview-memory/`, `internal/skills/`, `cmd/agentsview/` (20 files), `README.md`, updated `EGM.md` | `go vet`, unit tests, `agentsview agent setup --agent agy --check` (3x `ok`), `check_markdown_sources.py`, drift clean |
-| **5** | Dogfood live session in built-in browser + inspect SQLite `steps` | Reproduction trace (`> quote`, `@README.md`) + root-cause diagnosis | Confirmed 4-layer blast radius requiring Cycle 2 EGM spec |
-| **6** | `/egm-brainstorm`, `/egm-draft`, `/egm-review`, implement, `/egm-drift-report` | `docs/designs/antigravity-prompt-rendering.md`, `antigravity.go`, `antigravity_cli.go`, `db.go`, `markdown.ts`, `MessageContent.svelte`, updated `EGM.md` | Targeted Go parser/db/sync tests + `TZ=UTC` frontend tests + drift clean |
-| **7** | Rebuild release binary + atomic `mv` + refresh `agentsview` MCP | Rebuilt `~/.local/bin/agentsview` (`dataVersion` `210`) + refreshed MCP | `get_memory_status`, `search_content`, `get_messages`, and web UI verified |
+| **1** | Installed upstream `agentsview`, launched `agentsview serve` | Local SQLite archive + web UI on `:8080` | Upstream MCP docs cover Claude Code and Codex, not Antigravity full traces |
+| **2** | Cloned `kenn-io/agentsview` and ran `/egm-bootstrap` | 152 `EGM.md` files (`2dbbf5733`) | `efb79104`: 52 direct / 478 total subagents, 39 drifted contracts fixed to 0 (`US$103.67`) |
+| **3** | Wired `agentsview-elephant`, pulled upstream, forked with `gh` | `SKILL.md` (`544743021`), `AGENTS.md` (`38ace58c1`) | `bb06ce7e`: Interactive `git pull --rebase origin` onto `890afb1c9` (`US$2.62`) |
+| **4** | Audited Antigravity interop, brainstormed, drafted spec | `docs/designs/antigravity-project-plugin.md` (`6b44033a1`) | `bc98d201` abandoned (`US$1.67`); `a53f98a1` + `2530f2dd` miss (`US$13.43`) |
+| **5** | Ran 5-stage interactive `/egm-review` | 5 Goldfish reports (3 Blockers across Stages 5–9) | `1e1d89c5`: 10 subagent reviews; Blocker #1 flagged unverified MCP shadowing (`US$6.09`) |
+| **6** | Implemented spec, built release binary, installed atomically | `internal/antigravityplugin` + CLI (`ba5feb792`) | `b88e9a30`: 12 files (`+2110/-8`), `v0.50.0-69-gba5feb792` (`US$5.50`) |
+| **7** | Installed workspace plugin, restarted MCP, queried traces | `.agents/plugins/agentsview-traces/` | Exposed `agentsview-traces_agentsview` (23 tools) alongside global `agentsview` (5 tools) |
 
 ---
 
 ## Prerequisites
 
-Before starting, confirm these tools and plugins are installed and ready on your machine:
+Before you start, make sure these tools are installed and working on your machine:
 
-- **`git`**: For cloning, managing `origin`/`upstream` remotes, and rebasing.
-- **GitHub CLI (`gh`)**: Authenticated (`gh auth status`) so Antigravity can create your fork cleanly.
-- **Go toolchain with CGO**: Go 1.27+ (or your repo's target Go version) with a C compiler (`clang`/`gcc`) so SQLite FTS5 (`-tags fts5`) compiles.
-- **Node.js and `npm`**: Needed to install frontend dependencies and compile the Svelte bundle embedded into the Go binary.
-- **Google Antigravity**: **Antigravity CLI (`agy`)**, **Antigravity App**, or **Antigravity for IDEs**, with access to the built-in `/agy-customizations` skill.
-- **EGM Plugin (`egm`)**: Installed as a complete plugin bundle (not skills alone, because EGM skills read `agents/` and `resources/document_standards/` at runtime):
-  - **Antigravity CLI**: `agy plugin install https://github.com/google/elephant-goldfish-model`
-  - **Antigravity App / Antigravity for IDEs**: Run `/plugin` to install `https://github.com/google/elephant-goldfish-model`, or clone it and copy `plugin.json README.md LICENSE skills agents resources docs assets` into `~/.gemini/config/plugins/egm/`.
+- **`git`**: For cloning upstream, managing `origin` and `upstream` remotes, and rebasing cleanly.
+- **GitHub CLI (`gh`)**: Authenticated (`gh auth status`) so Antigravity can create your fork and reparent your remotes.
+- **Go toolchain with CGO**: A working Go install with `clang` or `gcc` so SQLite FTS5 (`-tags fts5`) compiles locally.
+- **Node.js and `npm`**: Needed for building the embedded Svelte frontend (`make build-release` runs `npm ci && npm run build`).
+- **Google Antigravity**: **Antigravity CLI (`agy`)**, **Antigravity Desktop App**, or **Antigravity for IDEs**. Note that Goldfish swarms rely on `invoke_subagent`, which runs in `agy`, Antigravity Desktop, and Antigravity for IDEs, but not in standalone Antigravity IDE.
+- **EGM Plugin (`egm`)**: Installed in Antigravity Customisations as a full plugin bundle (skills, `agents/`, and `resources/`). If you are using `agy` CLI, prefix EGM slash commands with `/egm:` (for example, `/egm:egm-bootstrap`).
 
-> [!IMPORTANT]
-> **EGM harness and prefix rules in Antigravity:**
-> - **Fresh-context subagents required:** Goldfish reviews (`/egm-brainstorm` and `/egm-review`) require `invoke_subagent`. This works in **Antigravity CLI**, **Antigravity App**, and **Antigravity for IDEs**, but is **not** supported in standalone Antigravity IDE.
-> - **Command prefix in `agy` CLI:** Prefix EGM commands with `/egm:` in `agy` CLI (for example, `/egm:egm-bootstrap`, `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-drift-report`). Throughout this tutorial, short names like `/egm-brainstorm` refer to those commands.
+![EGM installed inside Antigravity Customisations](../notes/screenshots/AGY-Customisations-EGM.png)
 
-> [!NOTE]
-> Whenever you run `make build` or `go test` on a fresh `agentsview` checkout, remember that `internal/pricing/snapshot/litellm_snapshot.json.gz` and `.sqlite-include/sqlite3.h` are restored by `make pricing-snapshot` (or `go run ./internal/pricing/cmd/litellm-snapshot -restore`). You will see this prerequisite explicitly in Steps 4 and 6.
+### Pre-work: Generate Some Traces First
+
+AgentsView is a lot more interesting when it actually has transcripts to read. If you have never run Antigravity on this machine before, open a temporary directory and send it off to build a small throwaway project—for example:
+
+```text
+Build a Python backed website. Use HTMX for interactivity. Use SQLite for database.
+```
+
+Swap the language, stack, or task to whatever you fancy. The only rule is that Antigravity has done some real work on this machine before you fire up AgentsView.
 
 ---
 
-## Step 1: Clone, Bootstrap `EGM.md` Contracts, Wire the Elephant, and Fork
+## Step 1: Install Upstream AgentsView and Inspect Your Traces
 
-Start by cloning upstream `kenn-io/agentsview` locally and opening it in Antigravity:
+Install [AgentsView](https://www.agentsview.io/) using the upstream [Quickstart](https://www.agentsview.io/docs/quickstart/), then launch the local server:
+
+```bash
+agentsview serve
+```
+
+![Starting agentsview serve from the terminal](../notes/screenshots/AgentsView-serve.png)
+
+Click the localhost link in the output and you get a snappy local web UI showing your projects, sessions, token usage, and message timelines.
+
+![The AgentsView web UI displaying local session traces](../notes/screenshots/AgentsView-UI.png)
+
+Seeing your harness activity laid out like this is immediately useful—and it leads straight to the obvious follow-up question: *can Antigravity read this archive itself?*
+
+Upstream already ships [MCP support for Claude Code and friends](https://www.agentsview.io/docs/mcp/), which configures `agentsview mcp --profile memory` (a focused five-tool memory profile). It does **not** ship a workflow for setting up full trace review inside a Google Antigravity workspace. Let's fix that.
+
+---
+
+## Step 2: Clone Upstream and Bootstrap EGM Contracts
+
+Clone upstream [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) and open it as a project in Antigravity (by running `agy` inside the directory or adding the folder in the Antigravity Desktop App):
 
 ```bash
 git clone https://github.com/kenn-io/agentsview.git
 cd agentsview
 ```
 
-### 1.1 Generate `EGM.md` Contracts with `/egm-bootstrap`
-
-Run `/egm-bootstrap` to build a bottom-up contract hierarchy across the Go backend, Svelte frontend, Tauri desktop wrapper, and `plugins/agentsview-memory/`:
+Kick off the Elephant-Goldfish Model bootstrap in a fresh conversation:
 
 ```text
 /egm-bootstrap
 ```
 
-When prompted for `target_filename`, choose **`EGM.md`** so existing human-maintained `README.md` files stay untouched.
+Antigravity asks three scoping questions one by one before fanning out across the codebase:
 
-- **Peanuts (leaf component contracts)** document each code directory's `Overview`, `Interface`, `Invariants`, `Side Effects`, and `Verification`.
-- **Hay (parent/root blueprints)** roll up child boundaries and system-wide invariants into intermediate and root `EGM.md` indexes.
+1. **Which directory path to map?** Choose the root of the repository (`.`).
 
-In the reference trace, `/egm-bootstrap` generated **152 `EGM.md` contracts** across the root, `cmd/`, `internal/`, `frontend/`, `desktop/`, and `plugins/` while excluding `docs/`, `frontend/src/lib/api/generated/*`, generated assets, and test-only directories.
+![Choosing the repository root directory for EGM bootstrap](../notes/screenshots/EGM-Which-Directory.png)
 
-Verify the Go docs and plugin artifact tests first so you confirm `EGM.md` files inside `plugins/agentsview-memory/` do not break embedded asset checks:
+2. **How deep to go?** Confirm full-tree bootstrapping (`Yes, proceed with full tree bootstrapping`). There are well over 90 directories across `cmd/`, `internal/`, `frontend/`, `desktop/`, `plugins/`, and `scripts/`.
 
-```bash
-make pricing-snapshot
-go test -tags fts5 -v ./docs ./internal/skills/...
-```
+![Confirming full-tree EGM bootstrapping across 90+ subdirectories](../notes/screenshots/EGM-Full-Bootstrap.png)
 
-Confirm both `TestPublicEmbedsEveryTopLevelGuide` and `TestMemoryPluginGeneratedArtifactsAreCurrent` pass.
+3. **Which filename to generate?** Choose **`EGM.md`** rather than `README.md`. `agentsview` already has a hefty human-maintained root `README.md` and embedded docs checks (`docs/embed_test.go`), so keeping contracts in `EGM.md` leaves upstream documentation untouched and avoids merge pain later. Note that this creates a downstream chore: Antigravity won't read `EGM.md` automatically unless we wire up a skill and rule in Step 3.
 
-Next, run the post-bootstrap drift audit (which checks every generated contract against live source; in the reference trace it flagged **63 discrepancy findings across 38 contracts**), and instruct Antigravity to fix them:
+![Choosing EGM.md so existing human-maintained README.md files stay untouched](../notes/screenshots/EGM-Where-to-store-bootstrap-info.png)
 
-```text
-please fix
-```
+From the UI, it looks like 16 parallel workers sweep the repository and wrap up.
 
-Wait until parallel fixers and re-audits reach zero drift across all 152 contracts.
+![Antigravity running 16 parallel EGM subagents across the codebase](../notes/screenshots/EGM-16-Subagents.png)
 
-### 1.2 Wire the Elephant so `EGM.md` Is Actually Read
+Inspecting the actual trace (`efb79104`) afterwards reveals how much work happened under the hood:
 
-This is the step that turns `EGM.md` files from passive documentation into active agent memory. Create two lightweight artifacts recommended by EGM's setup guide:
+- The coordinator initially launched 16 read-only `egm-bootstrap-orchestrator` subagents, hit the read-only tool constraint, and immediately relaunched **16 write-enabled `egm-worker` subagents**.
+- Those workers generated **152 `EGM.md` contracts** (`+5,198` insertions) across the tree—Peanuts for leaf packages and Hay blueprints for parent directories—followed by **5 parallel read-only verifiers**.
+- All told, the bootstrap session (`efb79104`) spawned **52 direct child sessions and 478 total subagent sessions**, burning **4.86M output tokens** at a computed cost of **US$103.67** (78% of the entire day's spend).
 
-1. **Create a project context skill** at `.agents/skills/agentsview-elephant/SKILL.md`:
+When the workers finish, EGM asks whether to run a **Drift Report** to check the newly minted contracts against the actual source files.
 
-```markdown
----
-name: agentsview-elephant
-description: Load the AgentsView EGM architectural map, subsystem contracts, and active design specs before exploring or modifying code.
----
+![Prompt asking whether to run the post-bootstrap EGM Drift Report](../notes/screenshots/EGM-Drift-Report.png)
 
-# AgentsView Elephant Context
+Always say yes. The mechanical pre-scan and 8 parallel semantic drift reviewers flagged **39 contracts with verified drift** out of 152—missing symbols in `cmd/agentsview/EGM.md`, build-arg mismatches in root `EGM.md`, and the sort of subtle inaccuracies you never want sitting in architectural memory.
 
-1. Start at root [EGM.md](../../../EGM.md) to orient across Go (`cmd/`, `internal/`), Svelte (`frontend/`), Tauri (`desktop/`), and `plugins/agentsview-memory/`.
-2. Before grepping raw source in any subsystem, read that directory's `EGM.md` contract for its `Interface`, `Invariants`, `Side Effects`, and `Verification` command.
-3. Check [docs/designs/SITEMAP.md](../../../docs/designs/SITEMAP.md) for prior design decisions and active specs.
-4. When implementing a design spec, link affected `EGM.md` files in the spec and reconcile them with `/egm-drift-report` before committing.
-```
+![EGM Drift Report results listing 39 contracts with verified drift](../notes/screenshots/EGM-Drift-Report-Results.png)
 
-2. **Add a workspace rule pointer** in `AGENTS.md` (or `.agents/rules/egm-contracts.md`) so every new Antigravity session auto-loads the habit:
-
-```markdown
-## EGM Contract Navigation
-- Read `/agentsview-elephant` (or start from `EGM.md` and the target directory's `EGM.md`) before searching raw source files.
-- After modifying public symbols, flags, schemas, or invariants, update the corresponding `EGM.md` contracts and run `/egm-drift-report`.
-```
-
-3. **Initialize the design directory index** at `docs/designs/SITEMAP.md`:
-
-```markdown
-# AgentsView Design Sitemap
-
-| Design | Date | Author | Components | Description |
-| :--- | :--- | :--- | :--- | :--- |
-```
-
-### 1.3 Commit, Fork, and Reparent Remotes
-
-Commit the clean `EGM.md` baseline, `.agents/skills/agentsview-elephant/SKILL.md`, `AGENTS.md` pointer, and `docs/designs/SITEMAP.md`, then fork upstream and reparent your git remotes:
+You can read the pre-fix [2026-12-08 Drift Report](../notes/artifacts/2026-12-08_DRIFT_REPORT.md) snapshot to see what the reviewers caught. Next, tell Antigravity to clean them up:
 
 ```text
-Commit these EGM contracts and Elephant setup files, then use `gh` to create a fork of this repo in github.com/<your-user>, reparent origin to my fork and upstream to kenn-io/agentsview, and push.
+Please fix
+```
+
+Seven parallel `egm-worker` drift fixers patched every flagged contract and re-verified the lot down to **0 remaining drift**. Finish Step 2 by asking Antigravity to commit the baseline:
+
+```text
+git commit
+```
+
+![Antigravity staging and committing all 152 EGM.md files](../notes/screenshots/EGM-git-commit.png)
+
+That landed cleanly on `main` as `2dbbf5733` (`docs: bootstrap EGM.md contracts across repository`)—152 new `EGM.md` files and nothing else touched.
+
+---
+
+## Step 3: Wire the Elephant Skill, Rebase, and Fork
+
+Open a **new conversation** (`/clear` in `agy`, or `+` in the Desktop App) so you start with zero context pressure.
+
+Putting all our architectural notes in `EGM.md` kept `README.md` pristine, which is great for upstream hygiene—but Antigravity auto-loads `AGENTS.md` and `.agents/skills/`, not random `EGM.md` files. Time to wire the Elephant so future sessions actually read those contracts before grepping blindly:
+
+```text
+/agy-customizations /egm-bootstrap
+Please add a skill to the project to make Antigravity load the AgentsView EGM architectural map,
+subsystem contracts, and active design specs before exploring or modifying code.
+```
+
+Antigravity created `.agents/skills/agentsview-elephant/SKILL.md` (commit `651322a67`; here is the [initial SKILL.md snapshot](../notes/artifacts/SKILL.md)). A skill on its own is still optional unless `AGENTS.md` insists on it, so follow up in the same session:
+
+```text
+/agy-customizations
+Make sure that this skill is referred to before searching files.
+After modifying public symbols, flags, schemas, or invariants, update the corresponding `EGM.md` contracts and run this skill.
+```
+
+That updated `AGENTS.md` and tightened `SKILL.md` (`c9e82a195`) so every future session reads `EGM.md` before `grep`/`find` and updates contracts whenever public interfaces shift.
+
+Before pushing, check whether upstream moved while you were bootstrapping:
+
+```text
+git pull origin
 ```
 
 > [!WARNING]
-> **Real-world rebase gotcha:** If `kenn-io/agentsview` received new commits between your initial `git clone` and the moment `gh` creates your fork, `git push -u origin main` will fail with a `non-fast-forward` error because your new `origin/main` already contains that newer upstream commit.
->
-> Rebase cleanly onto `origin/main` before pushing:
-> ```bash
-> git rebase origin/main
-> git push -u origin main
-> ```
-> Verify with `git remote -v` (`origin` -> your fork, `upstream` -> `https://github.com/kenn-io/agentsview.git`) and `git status -sb` (`## main...origin/main`).
+> **Real-world rebase gotcha:** In `bb06ce7e`, `origin/main` had advanced by 5 upstream commits while we had 3 local EGM/skill commits, and `pull.rebase` was unset. `git pull origin` stopped and asked how to reconcile the diverged branches. Choosing **`git pull --rebase origin`** replayed the 3 local commits cleanly onto upstream `890afb1c9` (making `38ace58c1` the new `HEAD`) with zero conflicts because `EGM.md` never clashed with human-maintained files.
+
+Now ask Antigravity to fork `kenn-io/agentsview` with `gh`, reparent `origin` to your fork and `upstream` to `kenn-io/agentsview`, and push:
+
+```text
+Please use `gh` to create a fork of this repo in github.com/<your-user>, reparent origin to my fork and upstream to kenn-io/agentsview, and push.
+```
+
+![Forking kenn-io/agentsview with gh, reparenting remotes, and pushing main](../notes/screenshots/Git-reparent.png)
 
 ---
 
-## Step 2: Interoperability Audit and EGM Brainstorming (Cycle 1 — Native Antigravity Support)
+## Step 4: Audit, Brainstorm, and Draft the Plugin Spec
 
-With your Elephant context wired, tackle the first major goal—making `agentsview` natively installable and usable inside Antigravity—by auditing interoperability first and then brainstorming the architecture through Goldfish lenses.
+Start a **new conversation** and ask Antigravity to inspect how `agentsview` interacts with Antigravity's customisation system before proposing changes.
 
-### 2.1 Audit Interoperability via `/agentsview-elephant` and `/agy-customizations`
+> [!NOTE]
+> **The false start (`bc98d201`):** In our first attempt at this step, we jumped into `/egm-brainstorm` asking for native plugins, skills, `agent setup`, and `doctor memory` support all at once. It immediately collided with `go.kenn.io/kit` (which owns `agent setup` plumbing and was out of scope) and Claude-specific files under `plugins/agentsview-memory/`. Rather than wrestling an over-scoped thread, we opened a fresh session (`a53f98a1`) and started tighter.
 
-Start by explicitly loading your Elephant context skill alongside Antigravity's built-in customization spec so the audit reads the `EGM.md` contracts for the plugin, skills, and CLI layers (`EGM.md`, `plugins/agentsview-memory/EGM.md`, `plugins/agentsview-memory/scripts/EGM.md`, `internal/skills/EGM.md`, and `cmd/agentsview/EGM.md`):
-
-```text
-Use /agentsview-elephant to orient via the relevant EGM.md contracts, then perform a read-only review of this codebase for interoperability with /agy-customizations.
-```
-
-Running a read-only audit surfaces subtle coupling rules before you break existing Claude Code or Codex support:
-
-| Area | Status | Key Findings |
-| :--- | :--- | :--- |
-| **Workspace Rules** (`AGENTS.md`, `frontend/AGENTS.md`) | Compatible | Both files are well under Antigravity's `24,000`-byte per-file limit (`CLAUDE.md` symlink deduplicated). Note: Antigravity walks **up** from CWD, so `frontend/AGENTS.md` is not auto-loaded from repo root unless linked. |
-| **Workspace Skills** (`.agents/skills/`) | Compatible (minor caveats) | `testing-without-tautologies` and `localization-paraglide` load cleanly; `sync-harness-icons/SKILL.md` references a Claude-only slash command (`kenn:commit-push-pr`). |
-| **MCP Server** (`agentsview mcp`, `internal/mcp/server.go`) | Compatible | `ServeStdio` and `ServeHTTP` (`mcp.NewStreamableHTTPHandler`) both match Antigravity's supported transports. **Stdio** is the cleanest choice because Antigravity's `mcp_config.json` does not document custom HTTP auth headers for remote `url` entries. |
-| **Memory Plugin** (`plugins/agentsview-memory/`) | Incompatible natively | Uses `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.mcp.json` (with Codex's `env_vars` array), and `hooks/hooks.json`—missing Antigravity's root `plugin.json`, `mcp_config.json`, and root `hooks.json`. |
-| **Lifecycle Hooks** (`session-start.sh`, `memory session-start --hook`) | Incompatible | Uses Claude's nested `{ "hooks": { "SessionStart": [{ "matcher": ..., "hooks": [...] }] } }` schema and writes nothing to stdout. `cmd/agentsview/memory_parent.go` only parses Claude/Codex ancestry, though it fails open safely. |
-| **CLI Setup & Doctor** (`agent setup`, `skills install`, `doctor memory`) | Partial / Missing AGY | Targets only Claude Code and Codex; misses `~/.gemini/config/skills/`, `~/.gemini/config/mcp_config.json`, and `~/.gemini/config/hooks.json`. |
-
-> [!WARNING]
-> **The `plugin.json` Staging Trap:** Without a root `plugin.json`, `agy plugin install` treats a directory as a Claude Code extension and runs staging (which converts `hooks/hooks.json` automatically). However, direct discovery (`~/.gemini/config/plugins/`, `.agents/plugins/`, or `plugins.json`) ignores it. Conversely, **adding a native root `plugin.json` disables extension staging**, meaning Antigravity strictly expects root `plugin.json`, root `mcp_config.json`, and flat root `hooks.json` to all exist together. Never add `plugin.json` without the other two!
-
-Keep these Antigravity schema rules in mind as requirements for your brainstorm:
-
-1. **MCP Config (`mcp_config.json` vs. `.mcp.json`)**:
-   - Native Antigravity plugins read `<plugin_dir>/mcp_config.json` (not `.mcp.json`).
-   - Do not copy Codex's `"env_vars": [...]` passthrough array into `mcp_config.json`; Antigravity expects `"command"`, `"args"`, and `"env"` (a key-value object) for stdio servers.
-2. **Hooks Schema (`hooks.json`) and Stdout Contract**:
-   - Native Antigravity plugins read `<plugin_dir>/hooks.json` (not `hooks/hooks.json`).
-   - Top-level keys are named hook groups (`{ "agentsview-memory": { "SessionStart": [...] } }`) rather than `{ "hooks": { ... } }`.
-   - `SessionStart` in Antigravity is a **flat array of handler objects** (only `PreToolUse` and `PostToolUse` use `{ matcher, hooks }`).
-   - Antigravity hooks **must emit a JSON object on stdout** (such as `{}`) on both success and fail-open exits; empty stdout fails the hook contract.
-
-### 2.2 Stress-Test the Integration Plan with `/egm-brainstorm`
-
-Instead of immediately telling Antigravity "make this usable from Antigravity", enter EGM's ideation loop in the same Elephant session:
+In the clean session (`a53f98a1`), start with a read-only audit:
 
 ```text
-/egm-brainstorm Add native Google Antigravity plugin, skills, agent setup, and doctor memory support to agentsview based on our /agy-customizations audit and EGM.md contracts, without breaking Claude Code or Codex.
+/agy-customizations please review this codebase for interoperability with Antigravity.
+Make no changes.
 ```
 
-How `/egm-brainstorm` executes:
+Once the audit loads the relevant contracts (`EGM.md`, `plugins/EGM.md`, `cmd/agentsview/EGM.md`) and maps out what already works (`AGENTS.md`, `.agents/skills/`, `agentsview mcp`), start brainstorming:
 
-1. **Multi-turn open-ended clarification**: Antigravity asks targeted plain-text questions one turn at a time (without rushing to subagents or multiple-choice gates) to lock down constraints—such as preserving `.claude-plugin/` and `.codex-plugin/` side-by-side, targeting `~/.gemini/config/`, and supporting `--agent agy` with `antigravity` as an alias.
-2. **Readiness Checkpoint Gate**: Once the problem statement is sharp, Antigravity presents a 2–3 sentence working hypothesis and asks you to select **`Review with Goldfishes`** (or refine further in chat).
-3. **Parallel 7-Lens Goldfish Swarm**: `egm-synthesizer` dispatches seven fresh-context reviewers (`egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-implementation-readiness`, `egm-structural`, and `egm-inventive-catalyst`) and writes `concepts_brief.md` with `Overview`, `Analysis`, `Goals vs. Non-Goals`, `Alternatives Weighed`, and `Key Decisions & Staging for Next Steps`.
+```text
+/egm-brainstorm Add Antigravity support to this codebase.
+```
 
-On `agentsview`, those Goldfish lenses catch critical constraints early:
+Over seven crisp, one-question-at-a-time turns, we narrowed the problem down to something genuinely sharp:
 
-- **Migration & Backward Compatibility**: Preserving Claude/Codex manifests and JSON hook behavior (avoiding `{}` stdout regressions for non-Antigravity callers if shared, or ensuring Claude/Codex hooks tolerate `{}`), and **preserving all unrelated keys and existing MCP servers** when editing `~/.gemini/config/mcp_config.json`.
-- **Contrarian / YAGNI**: Using stdio MCP (`agentsview mcp --profile memory`) rather than adding HTTP header config machinery, and reusing `go.kenn.io/kit/agenthook` (`agenthook.AgentAgy`) rather than hand-rolling `~/.gemini/config/hooks.json` serialization.
-- **UX & Developer Ergonomics**: Making `agentsview agent setup --agent agy` idempotent with `--check`, `--force`, `--mcp=false`, and `--print`, and teaching `agentsview doctor memory` to surface duplicate standalone skills and conflicting hooks.
+1. **Goal:** Configure Antigravity to review **full agent traces** (not the 5-tool `--profile memory` subset).
+2. **Mechanism:** Configure a **project-scoped Antigravity plugin** using the `agentsview` CLI.
+3. **VCS hygiene:** Keep the generated files **safe to commit to git** (no local binary paths, secrets, or `AGENTSVIEW_MEMORY_*` URLs).
+4. **Scope:** Target single-machine use first, with **just the config** (`plugin.json` and `mcp_config.json`, no bundled skills, rules, or hooks), initially imagining a separate server name.
 
-Iterate on any Goldfish objections in `concepts_brief.md`, then at the Step 4 handoff gate choose **`Proceed to egm-draft`**.
+At the readiness gate, select **`Review with Goldfishes`**. In `a53f98a1`, `egm-synthesizer` did not have nested subagent-spawning tools, so the parent session dispatched all **7 parallel Goldfish reviewers** (`egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-implementation-readiness`, `egm-structural`, and `egm-inventive-catalyst`) directly and compiled the [Concept Brief](../notes/artifacts/concepts_brief.md).
 
----
+> [!IMPORTANT]
+> **Stay in the same conversation for `/egm-draft`:** Between `concepts_brief.md` and drafting, we accidentally ran `/egm-draft` in a brand-new conversation (`2530f2dd`). It failed immediately because `concepts_brief.md` lives inside the brainstorm session's artifact directory, not in the git workspace. Switch back to the brainstorm thread (`a53f98a1`) and run `/egm-draft` there.
 
-## Step 3: Draft and Goldfish-Review the Native Support Design (`docs/designs/antigravity-native-support.md`)
-
-### 3.1 Draft the Specification Section-by-Section with `/egm-draft`
-
-Run `/egm-draft` (design-only mode—no production code is edited here):
+In that same session, launch `/egm-draft`:
 
 ```text
 /egm-draft
 ```
 
-`/egm-draft` ingests `concepts_brief.md` as its Priority 1 intake and drafts `design_draft.md` one section at a time, pausing for your single-select approval after each section:
+![Confirming /egm-draft intake from concepts_brief.md](../notes/screenshots/EGM-draft-spec.png)
 
-1. **Overview, The Problem, Goals, Non-Goals, and Critical User Journeys (CUJs)**.
-2. **Technical Plan (Architecture)**—explicitly covering the four coordinated layers (native plugin manifests & `{}` stdout, `HarnessAgy` skills target, `agent setup --agent agy`, and `doctor memory` checks).
-3. **Alternatives Considered**—recording rejected options from `concepts_brief.md` (for example, Streamable HTTP MCP vs. Stdio MCP, or staging-only `.claude-plugin/` without root `plugin.json`).
-4. **Detailed Implementation Plan**—enumerating every file to `Create` or `Modify` across `plugins/agentsview-memory/`, `internal/skills/`, `cmd/agentsview/`, tests, and docs, **with relative Markdown links back to the governing `EGM.md` contracts**:
-   - `[plugins/agentsview-memory/EGM.md](../../plugins/agentsview-memory/EGM.md)`
-   - `[plugins/agentsview-memory/scripts/EGM.md](../../plugins/agentsview-memory/scripts/EGM.md)`
-   - `[internal/skills/EGM.md](../../internal/skills/EGM.md)`
-   - `[cmd/agentsview/EGM.md](../../cmd/agentsview/EGM.md)`
+Step 2 drafts the Overview, Problem, Goals, Non-Goals, Open Questions, and Critical User Journeys into the initial [Design Draft](../notes/artifacts/design_draft.md) (a 76-line snapshot) for your sign-off.
 
-At Step 6 of `/egm-draft`, Antigravity reconciles any contradictions or new architectural additions against `concepts_brief.md`, saves the spec to **`docs/designs/antigravity-native-support.md`**, and registers it in **`docs/designs/SITEMAP.md`**.
+![Approving the initial Design Draft (Overview & Goals)](../notes/screenshots/EGM-design-draft-approval.png)
 
-### 3.2 Run the 5-Stage Goldfish Review with `/egm-review`
+Before drafting the Technical Plan in Step 3, Antigravity asks three architectural questions one at a time. This is where the design **pivoted away from `concepts_brief.md`**:
 
-Now feed the finalized spec through fresh, zero-context Goldfish reviewers:
+1. **MCP server coexistence:** Instead of registering a separate server key (`"agentsview-traces"`), we chose **Option C**—reusing `"agentsview"` in `.agents/plugins/agentsview-traces/mcp_config.json`, assuming workspace config would cleanly shadow the global `"agentsview"` (`--profile memory`) entry.
+2. **CLI grammar:** **Option A**—`agentsview agent antigravity <install|check|remove>`.
+3. **Trace-tool guidance:** **Option A**—leave `internal/mcp` unchanged in v1.
 
-```text
-/egm-review docs/designs/antigravity-native-support.md
-```
+Approve the Technical Plan, Alternatives Considered, and Detailed Implementation Plan as Antigravity builds them out.
 
-Why linking `EGM.md` inside your design doc pays off here: during `/egm-review` Step 1.3, Antigravity automatically resolves every relative in-workspace link in `TargetFile`—meaning **`plugins/agentsview-memory/EGM.md`, `plugins/agentsview-memory/scripts/EGM.md`, `internal/skills/EGM.md`, and `cmd/agentsview/EGM.md` are automatically loaded into `GoldfishContext`** (and you can also append root `EGM.md` when prompted for optional `GoldfishContext`).
+![Approving the Technical Plan during /egm-draft](../notes/screenshots/EGM-technical-plan-approval.png)
 
-`/egm-review` splits the document at `## Detailed Implementation Plan` (`FeatureRange` vs. `DetailedRange`) and executes five stages:
-
-1. **Stage 5 — Initial Zoom Out (`egm-zoom-out` + `egm-inventive-catalyst`)** -> `zoom_out_report.md`: Checks high-altitude simplicity and reuse against `GoldfishContext`.
-2. **Stage 6 — Comprehension Test (`egm-comprehension`, document alone)** -> `comprehension_report.md`: Reads the spec with zero codebase files to catch unstated assumptions (for example, explaining the `plugin.json` staging trap directly inside the spec so a fresh implementer understands why all three root manifests must ship together).
-3. **Stage 7 — Critic Review (`egm-design`, `egm-structural`, `egm-style` + `GoldfishContext`)** -> `critic_report.md`: Audits architecture, NFRs, and `feature-spec-standard`.
-4. **Stage 8 — Intermediate Zoom Out (`egm-zoom-out` + `GoldfishContext`)** -> `intermediate_zoom_out_report.md`: Confirms Stage 6/7 mitigations didn't introduce bloat.
-5. **Stage 9 — Implementation Readiness Test (`egm-implementation-readiness`, `egm-codebase-details`, `egm-style` + `GoldfishContext`)** -> `implementation_readiness_report.md`: `egm-codebase-details` cross-checks every cited file, symbol, flag, and invariant against the linked `EGM.md` contracts and live Go/shell source.
-
-At Stages 7 and 9, select **`Resolve findings with agent`** to invoke **`/egm-resolve`** in your Elephant session. `/egm-resolve` classifies every finding as `PROPOSE FIX`, `CONTEST` (citing checkable file/symbol evidence), `ESCALATE`, or `DECLINE`, writes `goldfish_review_report.md`, and applies approved fixes (`auto accept` or `interactive breakdown`) until the review converges.
+At Step 6.1 reconciliation, Antigravity caught the contradiction between `concepts_brief.md` (separate server key) and `design_draft.md` (Option C workspace shadowing), asked which one wins, and—on our confirmation to keep Option C—saved and committed the full 423-line specification: [antigravity-project-plugin.md](../notes/artifacts/antigravity-project-plugin.md) (`docs/designs/antigravity-project-plugin.md`, commit `6b44033a1`).
 
 ---
 
-## Step 4: Implement Native Support, Install, Document Fork, and Close the Drift Loop
+## Step 5: Run the Five-Stage Goldfish Review
 
-### 4.1 Implement from the Approved Design Spec
-
-Once `/egm-review` converges, instruct Antigravity to execute the approved plan:
+Start a **new conversation** (`1e1d89c5`) so the Goldfish reviewers approach the spec cold, without any bias from the brainstorming thread:
 
 ```text
-Implement docs/designs/antigravity-native-support.md. Keep all existing Claude Code and Codex behavior intact.
+/egm-review @docs/designs/antigravity-project-plugin.md
 ```
 
-Because every file, symbol, and verification command was vetted in Stage 9, implementation proceeds cleanly across roughly 20 files in four coordinated layers:
+When prompted for optional `GoldfishContext`, tell Antigravity to proceed as is (it automatically resolves in-workspace relative links inside the spec).
 
-1. **Native Antigravity Plugin Manifests & JSON Hook Output (`plugins/agentsview-memory/`)**:
-   - Add **`plugin.json`** (native manifest with `name`, `author`, `homepage`, `repository`).
-   - Add **`mcp_config.json`** configuring `mcpServers.agentsview` over stdio (`agentsview mcp --profile memory`).
-   - Add root **`hooks.json`** using Antigravity's native schema: top-level `"agentsview-memory"` key with a flat `SessionStart` array invoking `./scripts/session-start.sh`.
-   - Update **`scripts/session-start.sh`** and **`cmd/agentsview/memory.go`** (`memory session-start --hook`) so hook mode always writes `{}` to stdout—even when `agentsview` is missing or fails open—while keeping diagnostics on stderr.
-   - Update `reportMemoryPluginConflicts` in **`cmd/agentsview/memory.go`** to warn if a standalone Antigravity `SessionStart` hook is configured via `go.kenn.io/kit/agenthook` (`agenthook.AgentAgy`).
+![Starting the Goldfish review of docs/designs/antigravity-project-plugin.md](../notes/screenshots/EGM-Goldfish-review.png)
 
-2. **Antigravity Skills Harness (`internal/skills/skills.go`, `cmd/agentsview/skills.go`)**:
-   - In **`internal/skills/skills.go`**, add `HarnessAgy` targeting `~/.gemini/config/skills` and expose `ProjectHarnesses()` so `--project` maps `agy` to `.agents/skills/`.
-   - In **`cmd/agentsview/skills.go`**, wire `--harness agy` (with `antigravity` accepted as an alias) into `skills install` and `skills list`, and print the `agentsview agent setup` hint when `agy` is on `PATH` without an `agentsview` entry in `~/.gemini/config/mcp_config.json`.
+Choose **Interactive review with all review rubrics** so you can watch each stage report back:
 
-3. **`agentsview agent setup --agent agy` (`cmd/agentsview/agent_setup_agy.go`, `cmd/agentsview/agent_setup.go`)**:
-   - Add **`cmd/agentsview/agent_setup_agy.go`** and wire `"agy"` (normalizing `--agent antigravity` to `agy`) in **`cmd/agentsview/agent_setup.go`**.
-   - Manage Antigravity's three global configuration files idempotently:
-     1. `~/.gemini/config/skills/` — installs `agentsview-finding-history` skill.
-     2. `~/.gemini/config/hooks.json` — installs the `SessionStart` hook via `agenthook.AgentAgy`.
-     3. `~/.gemini/config/mcp_config.json` — adds `mcpServers.agentsview` (`agentsview mcp --profile memory`) while **preserving all unrelated keys and existing MCP servers**.
-   - Support `--check` (status inspection without writes), `--force`, `--mcp=false`, and `--print`.
+![Selecting interactive mode for the five-stage Goldfish review](../notes/screenshots/EGM-Goldfish-review-mode.png)
 
-4. **Diagnostics, Tests, and Documentation**:
-   - Update **`cmd/agentsview/doctor_memory.go`** (`inspectDoctorMemoryPluginMCP` and `inspectDoctorMemoryPluginHook`) to validate `plugin.json`, `mcp_config.json`, and root `hooks.json` alongside Claude/Codex manifests, and check `~/.gemini/config/skills/` for duplicate standalone skills.
-   - Update and add unit tests across `internal/skills/plugin_package_test.go`, `internal/skills/skills_test.go`, `cmd/agentsview/memory_test.go`, `cmd/agentsview/skills_test.go`, `cmd/agentsview/agent_setup_test.go`, and `cmd/agentsview/doctor_memory_test.go`.
-   - Document Antigravity support in `plugins/agentsview-memory/README.md`, `docs/mcp.md`, `docs/commands.md`, and `docs/semantic-search.md`.
+Across **10 subagent invocations**, the five stages came back with plenty of sharp warnings:
 
-### 4.2 Verify Go Packages and Tests
+- **Stage 5 — Initial Zoom Out:** [zoom_out_report.md](../notes/artifacts/zoom_out_report.md) (**1 Blocker**, 7 Major, 2 Nit)
+- **Stage 6 — Comprehension Test:** [comprehension_report.md](../notes/artifacts/comprehension_report.md) (0 Blocker, 5 Major, 3 Nit)
+- **Stage 7 — Critic Review (lines 1–318):** [critic_report.md](../notes/artifacts/critic_report.md) (**1 Blocker**, 8 Major, 9 Nit)
+- **Stage 8 — Intermediate Zoom Out:** [intermediate_zoom_out_report.md](../notes/artifacts/intermediate_zoom_out_report.md) (**1 Blocker**, 5 Major, 1 Nit)
+- **Stage 9 — Implementation Readiness (lines 319–423):** [implementation_readiness_report.md](../notes/artifacts/implementation_readiness_report.md) (**2 Blocker**, 11 Major, 4 Nit)
 
-Restore the gitignored pricing snapshot and SQLite header prerequisites, then run `fmt`, `vet`, and focused tests:
+In Stage 5, `egm-zoom-out` hit the nail squarely on the head with **Blocker #1**: the entire Option C architecture—single stdio process, zero duplicate tools, clean shadowing of global `"agentsview"`—depended on **unverified Antigravity runtime behaviour** listed in Open Questions 1 & 2. It explicitly urged testing those 18 lines of static JSON in Antigravity before writing a dedicated `internal/` package and three-subcommand CLI.
 
-```bash
-make pricing-snapshot
-go fmt ./internal/skills/... ./cmd/agentsview/...
-go vet -tags fts5 ./internal/skills/... ./cmd/agentsview/...
-go test -tags fts5 -count=1 ./internal/skills/...
-go test -tags fts5 ./cmd/agentsview -run 'Test(AgentSetup|AgentsviewCommand|DoctorMemory|Memory|Skills)'
-```
-
-> [!NOTE]
-> If you run the `cmd/agentsview` test suite inside a restricted sandbox, loopback `httptest` listeners and home-directory checks may require running outside the sandbox.
-
-### 4.3 Build the Release Binary, Install, and Configure Antigravity MCP
-
-Prebuilt upstream installers pull `kenn-io/agentsview` releases, which lack your fork's Antigravity changes. Build the embedded Svelte frontend + `CGO_ENABLED=1 -tags fts5` binary and swap it atomically into `~/.local/bin/agentsview` (especially if an older version is already running):
-
-```bash
-# 1. Install frontend deps and build the Svelte bundle
-npm --prefix frontend ci
-npm --prefix frontend run build
-
-# 2. Stage frontend/dist into internal/web/dist (preserving .keep)
-rm -rf internal/web/dist/*
-cp -R frontend/dist/* internal/web/dist/
-touch internal/web/dist/.keep
-
-# 3. Restore pricing snapshot & SQLite header prerequisites
-make pricing-snapshot
-
-# 4. Build the release binary (matching the Makefile build-release target)
-CGO_ENABLED=1 go build -tags fts5 -trimpath -ldflags "-s -w" -o ./agentsview ./cmd/agentsview
-
-# 5. Atomically install to ~/.local/bin/agentsview
-mkdir -p ~/.local/bin
-cp ./agentsview ~/.local/bin/agentsview.tmp
-chmod 755 ~/.local/bin/agentsview.tmp
-mv ~/.local/bin/agentsview.tmp ~/.local/bin/agentsview
-```
-
-Confirm the installed version and wire Antigravity's global config:
-
-```bash
-~/.local/bin/agentsview version
-~/.local/bin/agentsview agent setup --agent agy
-~/.local/bin/agentsview agent setup --agent agy --check
-```
-
-Expected output:
-
-```text
-Antigravity CLI  skill           ok
-Antigravity CLI  hooks           ok  1 hook in ~/.gemini/config/hooks.json
-Antigravity CLI  mcp agentsview  ok
-```
-
-Start a **new Antigravity session** (or reload MCP servers) so Antigravity picks up `~/.gemini/config/`:
-
-1. **Automatic recall in plain English**: Because `agentsview-finding-history` is installed in `~/.gemini/config/skills/`, Antigravity automatically invokes it when past session context helps—or you can invoke `/agentsview-finding-history` explicitly.
-2. **Memory-profile MCP tools** (`agentsview mcp --profile memory`):
-   - `search_content` — hybrid/keyword, substring, regex, or exchange-scoped search across archived sessions.
-   - `get_messages` — reads transcript slices around matching ordinals.
-   - `get_compaction_summaries` — reads compaction summaries.
-   - `get_memory_status` — reports archive backend, lexical/semantic readiness, and server version.
-   - `agentsview_skills` — serves bundled read-only recall guides.
-3. **Optional upgrades**:
-   - **Full MCP toolset** (analytics, usage/cost breakdowns, recent file edits, friction digests): change `"args": ["mcp", "--profile", "memory"]` to `"args": ["mcp"]` in `~/.gemini/config/mcp_config.json`.
-   - **Semantic / hybrid search**: run `agentsview index embeddings build` or turn on Embeddings in the AgentsView web UI Settings.
-   - **Health checks**: run `/hooks` inside `agy`, inspect **Additional Options (`...`) -> MCP Servers** in the UI, or run `agentsview doctor memory` in your terminal.
-
-### 4.4 Document Fork Support in `README.md` (Lightweight Direct Edit)
-
-Per EGM's pragmatism guidance, updating `README.md` does not need another design doc—prompt Antigravity directly:
-
-```text
-Please update @README.md . Please note that this fork includes support for Google Antigravity
-```
-
-Verify four places are updated in `README.md`: the top-level fork note (directing users to `make build` / `make install`), the conversation memory bullet, the Supported Agents table (`Antigravity` row), and the `### Google Antigravity: conversation memory and plugin` section. Check Markdown link sources with:
-
-```bash
-python3 docs/scripts/check_markdown_sources.py
-```
-
-### 4.5 Close the EGM Contract Loop with `/egm-drift-report`
-
-Before committing Cycle 1, ensure both `docs/designs/antigravity-native-support.md` and the touched `EGM.md` contracts match the code you actually shipped:
-
-```text
-/egm-drift-report Check docs/designs/antigravity-native-support.md and the EGM.md contracts in root, plugins/agentsview-memory/, plugins/agentsview-memory/scripts/, internal/skills/, and cmd/agentsview/ against the live source code.
-```
-
-`/egm-drift-report` writes `{YYYY-MM-DD}_DRIFT_REPORT.md` listing only real divergences. Update the affected `EGM.md` contracts (adding `HarnessAgy`, `agent_setup_agy.go`, native manifest files, and `{}` hook stdout invariants) and record any implementation deviations in `docs/designs/antigravity-native-support.md`.
-
-Now commit and push Cycle 1 (`d358623d0` + `c094702d4` + contract updates).
+On a production feature, this is where you stop and run `/egm-resolve` (or test those 18 lines of JSON first). For the sake of seeing the full end-to-end tutorial run, we clicked straight through and decided to implement it as written anyway.
 
 ---
 
-## Step 5: Live-Debug Prompt Truncation and Decide When to Trigger a Second EGM Cycle
+## Step 6: Implement, Build, and Install AgentsView
 
-With `agentsview` running and recording your Antigravity sessions, opening your own live conversations in the web UI (`http://127.0.0.1:8080`) exposes a prompt-truncation bug whenever a user prompt includes an inline quote (`> ...`) or `@` file mention.
-
-### 5.1 Reproduce the Bug Live ("Dogfooding" the Session)
-
-Start a session inside `agentsview` and send:
+Start a **new conversation** (`b88e9a30`) and hand the spec to Antigravity:
 
 ```text
-There is a bug with prompts that contain quotes. How do you want to debug it?
+Implement @docs/designs/antigravity-project-plugin.md
 ```
 
-When Antigravity asks which symptom you're seeing, reply with an inline quote from its own response:
+Antigravity implemented the entire feature cleanly in a single pass, landing commit `ba5feb792` (`feat(cli): add project-scoped Antigravity plugin CLI`, **12 files changed, `+2110/-8`**):
+
+- `internal/antigravityplugin/` (`plugin.go`, `plugin_test.go`, `EGM.md`) + `internal/EGM.md` routing
+- `cmd/agentsview/agent_antigravity.go`, `agent_antigravity_test.go`, `agent_setup.go`, `cli_search.go`, shared `gitRootDir` in `skills.go`, and `cmd/agentsview/EGM.md`
+- Documentation updates in `docs/mcp.md` and `docs/commands.md`
+
+It built a temporary test binary in `/tmp`, smoke-tested `install --json`, `check --json`, and `remove --json` against a temporary git repo, ran `go test -tags fts5 -count=1 ./internal/antigravityplugin ./docs`, targeted `cmd/agentsview` tests, `go vet -tags fts5 ./...`, and `make lint-config-check lint-sql`, and cleaned up the temporary files.
+
+![Verification summary after implementing the Antigravity project plugin CLI](../notes/screenshots/EGM-built-app.png)
+
+Notice the verification caveats reported right in that output—and worth watching on your own machine:
+
+- `golangci-lint`, `nilaway`, and `prek` were not installed in the environment.
+- Running the entire `go test -tags fts5 ./... -short` suite inside the sandbox hit unrelated sandbox restrictions (loopback sockets, `~/.claude`, DNS).
+- `bash scripts/check-docs.sh` passed Markdown source checks, while Zensical `--strict` choked on two relative `../../EGM.md` links inside `docs/designs/antigravity-project-plugin.md` because `docs/designs/` isn't excluded by `zensical-docs.sh`.
+- Live Antigravity workspace reload verification had not happened yet.
+
+Now tell Antigravity to compile the full release binary (Svelte frontend + CGO SQLite FTS5) and install it atomically into `~/.local/bin/agentsview`:
 
 ```text
-So, if I take a quote from your response, say
-
-> which part of AgentsView is failing
-
-The web app will not show it, and neither will prompts that are extracted from a session.
+Please install agentsview in $HOME/.local/bin/agentsview
 ```
 
-Then ask Antigravity to open the **current** session in its built-in browser alongside a live `@README.md` mention:
+![Building make build-release and installing atomically to ~/.local/bin/agentsview](../notes/screenshots/EGM-built-binary-install.png)
 
-```text
-Please open your internal browser on http://127.0.0.1:8080/sessions/antigravity/<your-session-id> so you can debug using this conversation.
+That ran `make build-release` (`npm ci && npm run build` -> `internal/web/dist` -> `CGO_ENABLED=1 go build -tags fts5 ...`), staged the binary via `mktemp` + `chmod 755` + `mv -f` to `~/.local/bin/agentsview` (`v0.50.0-69-gba5feb792`), and removed the intermediate binary from the repo root.
+
+In a separate shell, start the updated daemon:
+
+```console
+$ agentsview serve
+  Opening database...
+  Opening database completed in 4ms
+  Updating database schema and indexes...
+  Updating database schema and indexes completed in 107ms
+  Initializing full-text search...
+  Initializing full-text search completed in 4ms
+  Migrating database columns...
+  Migrating database columns completed in 12ms
+  Updating database indexes and triggers...
+  Updating database indexes and triggers completed in 4ms
+  Finalizing database setup...
+  Finalizing database setup completed in 64ms
+Port 8080 in use, using 8081
+agentsview v0.50.0-69-gba5feb792 listening at http://127.0.0.1:8081 (started in 254ms)
+Database: ~/.agentsview/sessions.db
+Watching 21 directories for changes (12 shallow) (5ms)
 ```
-
-Follow up with:
-
-```text
-How are / commands and @ file references rendered currently?
-```
-
-```text
-I'd like some syntax highlighting or chip rendering. I'm more interested in not dropping content. =)
-```
-
-```text
-And a file reference for @README.md debugging purposes
-```
-
-### 5.2 Root Cause via `agentsview-elephant` and Live SQLite Inspection
-
-Because `AGENTS.md` points Antigravity to `/agentsview-elephant`, diagnosis starts from `internal/parser/EGM.md`, `internal/db/EGM.md`, `frontend/src/lib/utils/EGM.md`, and `frontend/src/lib/components/content/EGM.md` instead of blind repo-wide greps.
-
-Inspecting Antigravity's SQLite `steps` table (`CortexStepUserInput`, field `19`) reveals that a prompt is stored as `repeated TextOrScopeItem` (`items`, field `3`) alongside a fallback `user_response` (field `2`, holding only placeholders like `@[Quote]` or `@[path/to/file]`).
-
-An inline quote splits `items` into three entries:
-
-1. `items[0].text` (`1`): `"So, if I take a quote from your response, say "`
-2. `items[1].item.text_block` (`2 -> 11`, `TextBlock`): `content` (`1`) + `label` (`3`, or `file_line_range` at `2`)
-3. `items[2].text` (`1`): `" \n\nThe web app will not show it, and neither will prompts that are extracted from a session."`
-
-In `internal/parser/antigravity.go`, `antigravityUserInputText` had two bugs:
-
-- It **returned immediately on the first non-empty `text` chunk** (a workaround originally added to skip trailing `<runtime_info>` metadata), dropping the quote, any `@` mentions, and all trailing user text.
-- Among `ContextScopeItem` variants, it **only decoded `slash_command` (`27`)**, ignoring files, directories, line ranges, code contexts, links, conversations, terminals, rules, recipes, MCP prompts, and plugins.
-
-### 5.3 The EGM Threshold Check
-
-Why start Step 5 with normal debugging rather than `/egm-brainstorm`? Because a single-function bug fix doesn't need a design document.
-
-However, once root-cause analysis shows the fix spans **four coupled layers**—protobuf decoding (`antigravity.go`), CLI `<ADDITIONAL_METADATA>` + JSON trajectory sidecars (`antigravity_cli.go`), a scoped SQLite `dataVersion` `209` -> `210` archive migration (`db.go`, `data_version_scope.go`, corpus digest fixtures), and inline Markdown tokenization in the Svelte frontend (`markdown.ts`, `MessageContent.svelte`)—you cross the EGM threshold. Stop before editing code and run a second EGM cycle.
 
 ---
 
-## Step 6: Second EGM Cycle — Full Prompt Rendering (`docs/designs/antigravity-prompt-rendering.md`)
+## Step 7: Install the Project Plugin, Hit the Live Gotchas, and Review the Traces
 
-### 6.1 Brainstorm Edge Cases and Migration Risk (`/egm-brainstorm`)
-
-Start `/egm-brainstorm` anchored on your Step 5 diagnosis:
-
-```text
-/egm-brainstorm Fix Antigravity prompt truncation across protobuf steps, CLI metadata, and JSON sidecars; upgrade cached Antigravity archives safely; and render /commands, @mentions, and quotes in the web UI.
-```
-
-In this cycle, the 7 Goldfish lenses pay for themselves immediately:
-
-- **Migration & Backward Compatibility**:
-  - Rejects bumping `dataVersion` globally (which would needlessly reparse every Claude Code, Codex, and Cursor session) in favor of scoping `209` -> `210` strictly to `AgentAntigravity` and `AgentAntigravityCLI` in `internal/db/data_version_scope.go`.
-  - Identifies **version skew between the upgraded `agentsview` daemon and Antigravity's long-lived stdio MCP subprocess** (`client data version 209 vs. daemon data version 210`), putting the MCP refresh procedure directly into the rollout plan.
-- **UX & Developer Ergonomics + Contrarian / YAGNI**:
-  - Uses opt-in inline tokenization (`highlightPromptTokens`) inside existing `markdown.ts` rather than inventing a bespoke non-Markdown renderer—requiring explicit exclusion rules so emails (`user@example.com`), multi-segment paths (`/Users/alice/repo`), URLs, and fenced code blocks never turn into chips.
-- **Codebase Details & SRE Debuggability**:
-  - Requires synthetic `.db` corpus fixtures under `internal/parser/testdata/data-version-corpus/{antigravity,antigravity-cli}/conversations/` and digest verification (`TestParsedOutputMatchesDataVersion`).
-
-### 6.2 Draft and Goldfish-Review `docs/designs/antigravity-prompt-rendering.md`
-
-Run `/egm-draft`, linking the governing contracts in the Detailed Implementation Plan:
-
-- `[internal/parser/EGM.md](../../internal/parser/EGM.md)`
-- `[internal/db/EGM.md](../../internal/db/EGM.md)`
-- `[frontend/src/lib/utils/EGM.md](../../frontend/src/lib/utils/EGM.md)`
-- `[frontend/src/lib/components/content/EGM.md](../../frontend/src/lib/components/content/EGM.md)`
-
-Save the finalized document to **`docs/designs/antigravity-prompt-rendering.md`** and register it in **`docs/designs/SITEMAP.md`**.
-
-Then run:
-
-```text
-/egm-review docs/designs/antigravity-prompt-rendering.md
-```
-
-Because those four `EGM.md` contracts are linked in the spec, `/egm-review` automatically pulls them into `GoldfishContext`. In Stage 9, `egm-codebase-details` validates the exact `data_version_scope.go` invariants, `TestParsedOutputMatchesDataVersion` corpus digest expectations, and `markdown.ts` tokenizer boundaries before `/egm-resolve` finalizes the spec.
-
-### 6.3 Implement the Four-Layer Fix from the Approved Spec
-
-Instruct Antigravity to implement `docs/designs/antigravity-prompt-rendering.md`:
-
-1. **Protobuf Prompt Reconstruction (`internal/parser/antigravity.go`)**:
-   - Replace the early return in `antigravityUserInputText` with `antigravityPromptBuilder`, walking **every** entry in `user_input.items` in order while explicitly skipping trailing `<runtime_info>` harness wrappers.
-   - Add `antigravityScopeItemText` to decode `ContextScopeItem` variants:
-     - `text_block` -> Markdown blockquote (`> ...`, prefixed with `> @path:start-end` when `file_line_range` is present)
-     - `file` / `directory` -> `@relative-path` (or decoded `file://` URI)
-     - `file_line_range`, `code_context`, `link`, `conversation`, `terminal`, `rule`, `recipe`, `mcp_prompt`, `slash_command`, and `plugin`.
-
-2. **Brain Transcript & JSON Trajectory Sidecars (`internal/parser/antigravity_cli.go`)**:
-   - Update `extractAntigravityCLIUserRequest` (`expandAntigravityMetadataMentions`) to expand `@[Label] is a [Text Block]:` into Markdown blockquotes and `@[Label] is a [File]` / `[Directory]:` into `@Label` when present in `<ADDITIONAL_METADATA>`.
-   - Add `Items []agyTextOrScopeItem` support to `agyUserInput` and `agyUserInputText` for JSON trajectory sidecars.
-
-3. **Scoped Archive Upgrade (`internal/db/db.go`, `internal/db/data_version_scope.go`)**:
-   - Bump `dataVersion` from `209` to `210`, scoped strictly to `AgentAntigravity` and `AgentAntigravityCLI` in `data_version_scope.go` so existing Antigravity sessions reparse in place without forcing unrelated agents to reparse.
-   - Add synthetic `.db` corpus fixtures under `internal/parser/testdata/data-version-corpus/{antigravity,antigravity-cli}/conversations/`, record the pre-change (`209`) and updated (`210`) digests for `TestParsedOutputMatchesDataVersion`, and document the schema in `docs/internal/session-format-sources.md`.
-
-4. **Frontend Prompt Chips & Quote Styling (`frontend/src/lib/utils/markdown.ts`, `frontend/src/lib/components/content/MessageContent.svelte`)**:
-   - Add opt-in `highlightPromptTokens` inline tokenization in `markdown.ts` rendering `.prompt-chip--command` for `/command` tokens and `.prompt-chip--mention` for `@mention` / `@[Quote]` tokens while ignoring emails, multi-segment paths, URLs, and code blocks.
-   - Enable `highlightPromptTokens: isUser` and add chip + user blockquote styles in `MessageContent.svelte`.
-
-### 6.4 Verify Parser, Scoped Upgrade, and Frontend Tests
-
-Run the targeted Go and frontend verification suites:
+In a separate workspace you want to inspect with Antigravity (for example, this tutorial repository), verify your newly built binary and install the **config-only** workspace plugin (no skills, rules, or hooks—just `.agents/plugins/agentsview-traces/plugin.json` and `mcp_config.json`):
 
 ```bash
-make pricing-snapshot
-make vet
-go test -count=1 -tags fts5 ./internal/parser -run 'TestDecodeAntigravity|TestAntigravity|TestParsedOutputMatchesDataVersion|TestDataVersionDigestGuidance'
-go test -count=1 -tags fts5 ./internal/db -run 'TestValidateDataVersionScopes|TestDataVersion'
-go test -count=1 -tags fts5 ./internal/sync -run 'TestAntigravity'
-
-npm --prefix frontend run check
-npm --prefix frontend run check:vp
-TZ=UTC npm --prefix frontend run test -- src/lib/utils/markdown.test.ts src/lib/components/content/
+$HOME/.local/bin/agentsview version
+$HOME/.local/bin/agentsview agent antigravity --help
+$HOME/.local/bin/agentsview agent antigravity install
 ```
 
-> [!TIP]
-> **Timezone gotcha in frontend tests:** Outside `UTC` (for example `+11:00`), date-boundary tests in `frontend` can fail locally. Prefix frontend Vitest runs with `TZ=UTC` so date-formatted assertions stay deterministic.
+Open that workspace in Antigravity and ask it to inspect your `agentsview` traces—and watch two real-world gotchas fire immediately.
 
-### 6.5 Close Cycle 2 with `/egm-drift-report` and Commit
+### Gotcha 1: Restart the MCP Server After Upgrading the Binary
 
-Run `/egm-drift-report` against `docs/designs/antigravity-prompt-rendering.md` and the modified contracts (`internal/parser/EGM.md`, `internal/db/EGM.md`, `frontend/src/lib/utils/EGM.md`, `frontend/src/lib/components/content/EGM.md`):
+When we called `get_memory_status` and `search_content` in Antigravity right after installing `v0.50.0-69-gba5feb792`, every single MCP call failed with:
 
 ```text
-/egm-drift-report Check docs/designs/antigravity-prompt-rendering.md and the EGM.md contracts in internal/parser/, internal/db/, frontend/src/lib/utils/, and frontend/src/lib/components/content/ against the live source code.
+daemon API version 55 is incompatible with client API version 54; restart the daemon after upgrading AgentsView
 ```
 
-Update those `EGM.md` contracts with the new prompt-builder symbols, `dataVersion` `210` scope, and `highlightPromptTokens` behavior, then commit and push (`04095a8b4` + updated contracts).
+Because `agentsview serve` upgraded the background daemon to API v55 while Antigravity was still holding an older `agentsview mcp` child process on API v54 in memory, the two refused to talk. Until you restart/refresh the `agentsview` MCP server inside Antigravity (or run `agentsview daemon restart`), MCP tools stay wedged—even though the CLI (`agentsview session list`, `agentsview session messages`) works fine against the daemon directly.
+
+### Gotcha 2: Goldfish Blocker #1 Settled Empirically
+
+Once we restarted the MCP servers in Antigravity, the live environment settled **Open Question 1** from [antigravity-project-plugin.md](../notes/artifacts/antigravity-project-plugin.md) in a single glance.
+
+Antigravity **did not** shadow global `"agentsview"` with the workspace plugin's `"agentsview"` key. Instead, it **namespaced the plugin server as `<plugin-name>_<server-key>`**, running both servers side by side in the same session:
+
+- `agentsview` — the global `--profile memory` server (**5 tools**)
+- `agentsview-traces_agentsview` — the workspace plugin's full-profile server (**23 tools**: `get_usage_summary`, `get_session_usage`, `get_child_sessions`, `get_quality_signals`, `get_recent_edits`, `get_friction_digest`, `get_session_overview`, and more—plus the 5 duplicated memory tools)
+
+In hindsight, `egm-zoom-out` was completely right: Option C's single-server shadowing hypothesis did not hold up in Antigravity, and testing the 18 lines of JSON up front would have caught it before writing `internal/antigravityplugin`. At the same time, Antigravity's automatic `<plugin>_<server>` namespacing meant the plugin *did* avoid clobbering global `agentsview` and exposed all 23 full-profile trace tools right away.
+
+### What the Full Traces Actually Showed
+
+With `agentsview-traces_agentsview` live, querying `get_usage_summary`, `get_session_usage`, `get_child_sessions`, and `get_quality_signals` across the `2026-12-08` `agentsview` project sessions gave a crystal-clear accounting of the entire day:
+
+- **Totals:** **503 sessions** (7 top-level + **496 subagents**), **US$132.98** computed cost, **85.5% cache hit rate** (saving **US$392.45** compared to uncached pricing), **42.1M** uncached input tokens, **247.6M** cache-read tokens, and **5.47M** output tokens across `gemini-4-hydrogen` and `gemini-4-neon`.
+- **Where the cost actually went:** Bootstrapping `EGM.md` (`efb79104`) spawned **478 subagents** (52 direct) and accounted for **US$103.67 (78.0%)** of the day's spend. Implementing the entire 12-file CLI feature and building the release binary (`b88e9a30`) cost **US$5.50**—less than the five-stage Goldfish review (`1e1d89c5`, **US$6.09**) and less than half of brainstorming and drafting (`a53f98a1`, **US$13.26**).
+- **Quality & health:** All 7 top-level sessions earned **Grade A** (average health score **98.3**), with **0** compactions, **0** edit churn, **0** frustration markers, and **0** runaway tool loops.
+
+| Session | Stage | Subagents | Output Tokens | Peak Context | Computed Cost |
+| :--- | :--- | -: | -: | -: | -: |
+| `efb79104` | EGM Bootstrap + Drift Report + Fix | 478 (52 direct) | 4,858,031 | 513,313 | US$103.67 |
+| `bb06ce7e` | `agentsview-elephant` Skill + `git pull` + Fork | 0 | 32,757 | 131,591 | US$2.62 |
+| `bc98d201` | *(Abandoned)* Over-scoped Brainstorm #1 | 0 | 25,446 | 238,114 | US$1.67 |
+| `a53f98a1` | Interop #2 + Brainstorm + `/egm-draft` + Spec | 8 | 238,374 | 374,338 | US$13.26 |
+| `2530f2dd` | *(Failed)* Standalone `/egm-draft` in new chat | 0 | 1,480 | 37,807 | US$0.17 |
+| `1e1d89c5` | Five-Stage Goldfish Review | 10 | 227,809 | 324,293 | US$6.09 |
+| `b88e9a30` | Implement + `make build-release` + Install | 0 | 83,848 | 308,128 | US$5.50 |
+| **Total** | **All `2026-12-08` `agentsview` traces** | **496** | **5,467,745** | — | **US$132.98** |
 
 ---
 
-## Step 7: Rebuild, Atomic Reinstall, and Refresh the Running MCP Server
+## Step 8: Takeaways and Troubleshooting
 
-With Cycle 2 committed, prompt Antigravity to rebuild and atomically replace your installed binary:
+### Five Lessons from Running EGM End-to-End
 
-```text
-Please replace the binary at ~/.local/bin/agentsview with the latest build
-```
-
-This repeats the release build sequence from [Step 4.3](#43-build-the-release-binary-install-and-configure-antigravity-mcp) (`npm --prefix frontend run build` -> stage `internal/web/dist` -> `make pricing-snapshot` -> `CGO_ENABLED=1 go build -tags fts5 -trimpath -ldflags "-s -w"` -> atomic `mv` over `~/.local/bin/agentsview`), then verifies `~/.local/bin/agentsview version`.
-
-Restart or re-sync your local `agentsview` daemon so existing Antigravity sessions reparse under `dataVersion` `210`.
-
-> [!IMPORTANT]
-> **The `dataVersion 209 vs. 210` MCP Subprocess Gotcha:**
-> Restarting the `agentsview` daemon upgrades your SQLite archive to `dataVersion 210`, **but Antigravity's Language Server keeps the previous stdio MCP subprocess (`agentsview mcp --profile memory`) alive in memory on `209`**. Until you respawn that subprocess (a risk flagged during Cycle 2's Migration & Backward Compatibility review), MCP tool calls can fail or report a version mismatch (`client data version 209 vs. daemon data version 210`).
->
-> Respawn the `agentsview` MCP server using whichever interface you're in:
-> - **Antigravity 2.0 (desktop):** Open **Skills & Customizations** in the left sidebar -> **MCP Servers** -> find **`agentsview`** -> click **Refresh** (or toggle off and back on).
-> - **Antigravity IDE:** Open **Additional Options (`...`) -> MCP Servers -> Manage MCP Servers** and click **Refresh** next to **`agentsview`**.
-> - **Antigravity CLI (`agy`):** Run `/mcp` to reload MCP connections.
-> - **Full reset:** Quit and relaunch Antigravity.
-
-### End-to-End Verification Checklist
-
-1. **Confirm MCP server version**: Ask Antigravity to call `get_memory_status` and confirm `lexical.status` is `"ready"` and `server_version` reflects your new build.
-2. **Confirm full prompt recall over MCP**: Call `search_content` and `get_messages` on the debugging session from Step 5—verify the inline `> ...` quote, `@README.md`, and trailing text are all intact (not truncated).
-3. **Confirm full web UI rendering**: Open that session in the AgentsView web UI (`http://127.0.0.1:8080/sessions/antigravity/<session-id>`) and verify:
-   - User prompts render full text before, inside, and after quotes.
-   - `TextBlock` quotes render as styled user blockquotes.
-   - `/command` and `@mention` tokens render as `.prompt-chip--command` and `.prompt-chip--mention` chips without corrupting URLs, emails, or fenced code blocks.
-
----
-
-## Step 8: Reusable EGM Playbook and Troubleshooting Reference
-
-### Six Habits That Make EGM Pay Off
-
-1. **Wire the Elephant immediately after `/egm-bootstrap`**: Generating `EGM.md` files is only half of Step 1—add `.agents/skills/<project>-elephant/SKILL.md` and an `AGENTS.md` pointer so every future Elephant session actually reads them.
-2. **Link `EGM.md` contracts inside every design spec**: Relative workspace links in `docs/designs/*.md` automatically populate `GoldfishContext` during `/egm-review`, grounding zero-context reviewers in real module invariants and side effects.
-3. **Match ceremony to blast radius**: Use direct edits for one-shot tasks (`README.md`, binary rebuilds), and trigger `/egm-brainstorm` -> `/egm-draft` -> `/egm-review` whenever a fix crosses multiple subsystems, persistent storage versions, or external contracts.
-4. **Close every cycle with `/egm-drift-report`**: Reconciling code changes against both `docs/designs/*.md` and `EGM.md` contracts (plus a weekly drift check) prevents architectural maps from rotting.
-5. **Dogfood live sessions via the built-in browser**: Reproducing a UI/parser bug on the *active* Antigravity session lets the agent compare the live SQLite protobuf row against the rendered DOM before writing the Cycle 2 spec.
-6. **Atomic installs + stdio MCP respawns on schema bumps**: Always stage binary updates via a temp file + `mv`, and always refresh the stdio `agentsview` MCP subprocess in Antigravity after a `dataVersion` upgrade.
+1. **Test runtime assumptions before building CLI scaffolding.** If a spec hinges on how an external host loads 20 lines of JSON (like Option C MCP shadowing), run that 60-second empirical test before writing a new `internal/` package.
+2. **Expect `/egm-bootstrap` to be your biggest one-time cost.** Mapping 152 directories with parallel subagents, verifiers, and drift fixers cost **US$103.67** (78% of the run), while implementing from the vetted spec cost **US$5.50**.
+3. **Keep `/egm-brainstorm` and `/egm-draft` in the same thread; isolate `/egm-review` and Implementation.** `/egm-draft` expects `concepts_brief.md` in the current conversation's artifact directory, whereas `/egm-review` and implementation want clean context windows.
+4. **Always wire `agentsview-elephant` right after bootstrapping.** Keeping contracts in `EGM.md` prevents merge conflicts with `README.md`, and adding `.agents/skills/<project>-elephant/SKILL.md` + an `AGENTS.md` rule ensures Antigravity actually reads them.
+5. **Restart Antigravity's MCP servers whenever you replace the `agentsview` binary.** Daemon API bumps (like v54 -> v55) leave existing stdio MCP subprocesses stranded until refreshed.
 
 ### Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| `EGM.md` files exist on disk, but Antigravity never reads them | No Elephant context skill or `AGENTS.md` rule pointing to `EGM.md`, and code work skipped `/egm-draft` -> `/egm-review` | Add `.agents/skills/<project>-elephant/SKILL.md`, add an `AGENTS.md` pointer, and link `EGM.md` contracts inside `docs/designs/*.md` |
-| `/egm-brainstorm` or `/egm-review` refuses to run in standalone Antigravity IDE | Standalone Antigravity IDE does not expose `invoke_subagent` for fresh-context Goldfish reviews | Run EGM workflows in **Antigravity CLI (`agy`)**, **Antigravity App**, or **Antigravity for IDEs** |
-| `/egm-brainstorm` or `/egm-draft` command not found in `agy` CLI | Unprefixed skill name used on CLI version requiring plugin namespace prefix | Use `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-bootstrap`, `/egm:egm-drift-report` |
-| `EGM.md` contracts go stale after implementing a feature | Implementation modified symbols/flags without updating contracts | Run `/egm-drift-report` at the end of every cycle and update affected `EGM.md` files |
-| Native plugin ignored or hooks fail to load after adding `plugin.json` | Added `plugin.json` without root `mcp_config.json` and flat root `hooks.json` (staging trap) | Provide all three root files (`plugin.json`, `mcp_config.json`, flat `hooks.json`) together |
-| Antigravity `SessionStart` hook fails with JSON parse error | Hook script or `memory session-start --hook` exits with empty stdout | Ensure `{}` is printed to stdout on both success and fail-open error paths |
-| `go build` / `go test` fails on missing snapshot or `sqlite3.h` | Gitignored build prerequisites not restored after clean checkout | Run `make pricing-snapshot` (or `go run ./internal/pricing/cmd/litellm-snapshot -restore`) |
-| Frontend Vitest tests fail on date formatting | Local timezone differs from `UTC` | Run frontend tests with `TZ=UTC npm --prefix frontend run test` |
-| MCP reports `client data version 209 vs. daemon data version 210` | Stale stdio `agentsview mcp` subprocess still running in Antigravity | Refresh `agentsview` in MCP Servers UI (or `/mcp` in `agy`) |
-| `search_content` with `mode: "hybrid"` returns `effective_mode: "hybrid_keyword"` | Embeddings index not built yet | Optional: run `agentsview index embeddings build` or enable Embeddings in web UI Settings |
+| `daemon API version 55 is incompatible with client API version 54` | Installed a newer `agentsview` binary while Antigravity is still running the old stdio MCP process | Restart/refresh the `agentsview` MCP server in Antigravity (or run `agentsview daemon restart`) |
+| Workspace plugin shows up as `agentsview-traces_agentsview` alongside `agentsview` | Antigravity namespaces plugin MCP servers as `<plugin-name>_<server-key>` instead of shadowing global keys | Use `agentsview-traces_agentsview` for full trace review, or temporarily toggle off the global `agentsview` memory server if you want a single process |
+| `/egm-draft` says `No concepts_brief.md or discussion_summary.md was found` | Opened a fresh conversation after `/egm-brainstorm` | Switch back to the `/egm-brainstorm` conversation where `concepts_brief.md` was created and run `/egm-draft` there |
+| `git pull origin` stops on diverged branches after `/egm-bootstrap` | Local `EGM.md`/skill commits and new upstream commits on `origin/main` with `pull.rebase` unset | Run `git pull --rebase origin` to replay your local commits cleanly on top of upstream |
+| `EGM.md` contracts exist, but Antigravity greps raw source anyway | No `.agents/skills/*-elephant/SKILL.md` or `AGENTS.md` pointer | Add the Elephant skill and an `AGENTS.md` rule requiring agents to load it before searching files |
+| `agentsview agent antigravity install` fails outside a git repo | `resolveAntigravityProjectRoot` requires a git root unless `--dir` is passed | Run from inside your repository or pass `--dir /path/to/workspace` |
