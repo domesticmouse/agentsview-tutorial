@@ -39,9 +39,9 @@ Before you start, make sure these tools are installed and working on your machin
 - **Go toolchain with CGO**: A working Go install with `clang` or `gcc` so SQLite FTS5 (`-tags fts5`) compiles locally.
 - **Node.js and `npm`**: Needed for building the embedded Svelte frontend (`make build-release` runs `npm ci && npm run build`).
 - **Google Antigravity**: **Antigravity CLI (`agy`)**, **Antigravity Desktop App**, or **Antigravity for IDEs**. Note that Goldfish swarms rely on `invoke_subagent`, which runs in `agy`, Antigravity Desktop, and Antigravity for IDEs, but not in standalone Antigravity IDE.
-- **EGM Plugin (`egm`)**: Installed in Antigravity Customisations as a full plugin bundle (skills, `agents/`, and `resources/`). If you are using `agy` CLI, prefix EGM slash commands with `/egm:` (for example, `/egm:egm-bootstrap`).
+- **EGM Plugin (`egm`)**: Install **Elephant-Goldfish Model** from the Antigravity **Customizations -> Marketplace** tab (under **Build with Google**). It installs as a full plugin bundle (skills, `agents/`, and `resources/`). If you are using `agy` CLI, prefix EGM slash commands with `/egm:` (for example, `/egm:egm-bootstrap`).
 
-![EGM installed inside Antigravity Customisations](../notes/screenshots/AGY-Customisations-EGM.png)
+![The Elephant-Goldfish Model (EGM) plugin in the Antigravity Customizations Marketplace under Build with Google](../notes/screenshots/AGY-Customisations-EGM.png)
 
 ### Pre-work: Generate Some Traces First
 
