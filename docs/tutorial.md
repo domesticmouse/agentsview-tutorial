@@ -2,7 +2,9 @@
 
 The joy of pointing a local observability tool at your coding agent is watching all those hidden tool calls, token counts, and subagent fans light up in a clean web UI. The frustration is realising five minutes later that while *you* can inspect those traces in a browser, the agent itself is still flying blind—or, at best, peeking through a five-tool memory keyhole (`agentsview mcp --profile memory`) that cannot read tool calls, file edits, subagent trees, usage costs, or quality signals.
 
-This tutorial walks through a real, unfiltered run-through of fixing that gap in [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) using Google Antigravity and the **Elephant-Goldfish Model (EGM)**—from bootstrapping 152 `EGM.md` architectural contracts, through an abandoned brainstorm, a mid-draft design reversal, a five-stage Goldfish review whose top blocker we cheerfully ignored, an implementation that revealed an unexpected twist the moment we restarted the MCP server, and finally closing the loop by turning the plugin loose on `agentsview` itself (with `prek` Git hooks catching yesterday's lint debt along the way).
+This tutorial walks through a real, unfiltered run-through of fixing that gap in [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) using Google Antigravity and the [**Elephant-Goldfish Model (EGM)**](https://egm.dev/)—from bootstrapping 152 `EGM.md` architectural contracts, through an abandoned brainstorm, a mid-draft design reversal, a five-stage Goldfish review whose top blocker we cheerfully ignored, an implementation that revealed an unexpected twist the moment we restarted the MCP server, and finally closing the loop by turning the plugin loose on `agentsview` itself (with `prek` Git hooks catching yesterday's lint debt along the way).
+
+If you are new to EGM, Dave Rensin's essay [Elephants, Goldfish and the New Golden Age of Software Engineering](https://drensin.medium.com/elephants-goldfish-and-the-new-golden-age-of-software-engineering-c33641a48874) and the [egm.dev](https://egm.dev/) site lay out the thinking behind pairing a context-rich Elephant with stateless Goldfish reviewers.
 
 Every commit hash, token count, cost figure, screenshot, and artifact in this guide comes straight from the execution traces recorded by `agentsview` itself.
 
@@ -41,7 +43,7 @@ Before you start, make sure these tools are installed and working on your machin
 - **Go toolchain with CGO**: A working Go install with `clang` or `gcc` so SQLite FTS5 (`-tags fts5`) compiles locally.
 - **Node.js and `npm`**: Needed for building the embedded Svelte frontend (`make build-release` runs `npm ci && npm run build`).
 - **Google Antigravity**: **Antigravity CLI (`agy`)**, **Antigravity Desktop App**, or **Antigravity for IDEs**. Note that Goldfish swarms rely on `invoke_subagent`, which runs in `agy`, Antigravity Desktop, and Antigravity for IDEs, but not in standalone Antigravity IDE.
-- **EGM Plugin (`egm`)**: Install **Elephant-Goldfish Model** from the Antigravity **Customizations -> Marketplace** tab (under **Build with Google**). It installs as a full plugin bundle (skills, `agents/`, and `resources/`). If you are using `agy` CLI, prefix EGM slash commands with `/egm:` (for example, `/egm:egm-bootstrap`).
+- **EGM Plugin (`egm`)**: Install [**Elephant-Goldfish Model**](https://egm.dev/) from the Antigravity **Customizations -> Marketplace** tab (under **Build with Google**). It installs as a full plugin bundle (skills, `agents/`, and `resources/`). If you are using `agy` CLI, prefix EGM slash commands with `/egm:` (for example, `/egm:egm-bootstrap`).
 
 ![The Elephant-Goldfish Model (EGM) plugin in the Antigravity Customizations Marketplace under Build with Google](../notes/screenshots/AGY-Customisations-EGM.png)
 
