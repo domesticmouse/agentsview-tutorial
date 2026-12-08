@@ -1,6 +1,8 @@
 # Teaching Antigravity to Read Its Own Traces with AgentsView and EGM
 
-A practical, unfiltered walkthrough of adapting upstream [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) so Google Antigravity can inspect its own full execution traces—using the **Elephant-Goldfish Model (EGM)** from initial bootstrap all the way to running `agentsview agent antigravity install` and querying the traces back out.
+A practical, unfiltered walkthrough of adapting upstream [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) so Google Antigravity can inspect its own full execution traces—using the [**Elephant-Goldfish Model (EGM)**](https://egm.dev/) from initial bootstrap all the way to running `agentsview agent antigravity install` and querying the traces back out.
+
+If you are new to EGM, Dave Rensin's essay [Elephants, Goldfish and the New Golden Age of Software Engineering](https://drensin.medium.com/elephants-goldfish-and-the-new-golden-age-of-software-engineering-c33641a48874) and [egm.dev](https://egm.dev/) lay out the thinking behind pairing a context-rich Elephant with stateless Goldfish reviewers.
 
 ## What You'll Build
 
@@ -32,7 +34,7 @@ flowchart LR
 | Go | Go with CGO enabled (`clang`/`gcc`) | Building SQLite FTS5 backend (`-tags fts5`) and running Go tests |
 | Node.js & `npm` | Node 20+ recommended | Building the Svelte frontend embedded into the `agentsview` binary |
 | Google Antigravity | **Antigravity CLI (`agy`)**, **Antigravity Desktop App**, or **Antigravity for IDEs** | Driving `/agy-customizations`, `invoke_subagent` Goldfish reviews, and MCP hosting |
-| EGM Plugin | Complete `google/elephant-goldfish-model` bundle | Running `/egm-bootstrap`, `/egm-brainstorm`, `/egm-draft`, `/egm-review`, and `/egm-drift-report` |
+| [EGM Plugin](https://egm.dev/) | Complete `google/elephant-goldfish-model` bundle | Running `/egm-bootstrap`, `/egm-brainstorm`, `/egm-draft`, `/egm-review`, and `/egm-drift-report` |
 
 ## Tutorial Quick Jump
 
