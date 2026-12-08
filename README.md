@@ -6,7 +6,7 @@ If you are new to EGM, Dave Rensin's essay [Elephants, Goldfish and the New Gold
 
 ## What You'll Build
 
-By the end of [the tutorial](docs/tutorial.md), your fork of `agentsview` will pair an active EGM architectural map with a project-scoped Antigravity plugin CLI:
+By the end of [the tutorial](https://domesticmouse.github.io/agentsview-tutorial/tutorial/), your fork of `agentsview` will pair an active EGM architectural map with a project-scoped Antigravity plugin CLI:
 
 - **Active EGM Contracts & Context Loader**: 152 `EGM.md` Peanuts/Hay contracts (`2dbbf5733`), the `.agents/skills/agentsview-elephant/SKILL.md` context loader (`544743021`), and an `AGENTS.md` rule (`38ace58c1`) telling Antigravity to walk contracts before grepping source files.
 - **Goldfish-Reviewed Design Spec**: `docs/designs/antigravity-project-plugin.md` (`6b44033a1`), complete with the five-stage `/egm-review` reports preserved in `notes/artifacts/`.
@@ -29,18 +29,18 @@ By the end of [the tutorial](docs/tutorial.md), your fork of `agentsview` will p
 
 | Step | Focus | Jump to Section |
 | :--- | :--- | :--- |
-| **Setup** | Required tools, EGM plugin, and generating starter traces | [Prerequisites](docs/tutorial.md#prerequisites) |
-| **Step 1** | Install upstream `agentsview` and inspect traces in the web UI | [Step 1: Install Upstream AgentsView and Inspect Your Traces](docs/tutorial.md#step-1-install-upstream-agentsview-and-inspect-your-traces) |
-| **Step 2** | Clone upstream, `/egm-bootstrap` (`152 EGM.md`), drift report, and commit | [Step 2: Clone Upstream and Bootstrap EGM Contracts](docs/tutorial.md#step-2-clone-upstream-and-bootstrap-egm-contracts) |
-| **Step 3** | Wire `agentsview-elephant`, rebase onto upstream, and fork via `gh` | [Step 3: Wire the Elephant Skill, Rebase, and Fork](docs/tutorial.md#step-3-wire-the-elephant-skill-rebase-and-fork) |
-| **Step 4** | `/agy-customizations` audit, abandoned vs. clean brainstorm, `/egm-draft` pivot | [Step 4: Audit, Brainstorm, and Draft the Plugin Spec](docs/tutorial.md#step-4-audit-brainstorm-and-draft-the-plugin-spec) |
-| **Step 5** | Five-stage `/egm-review` and Blocker #1 on MCP shadowing | [Step 5: Run the Five-Stage Goldfish Review](docs/tutorial.md#step-5-run-the-five-stage-goldfish-review) |
-| **Step 6** | Implement spec (`ba5feb792`), `make build-release`, atomic install | [Step 6: Implement, Build, and Install AgentsView](docs/tutorial.md#step-6-implement-build-and-install-agentsview) |
-| **Step 7** | Install plugin, hit API v54/v55 + `agentsview-traces_agentsview`, read traces | [Step 7: Install the Project Plugin, Hit the Live Gotchas, and Review the Traces](docs/tutorial.md#step-7-install-the-project-plugin-hit-the-live-gotchas-and-review-the-traces) |
-| **Step 8** | Install plugin inside `agentsview`, wire `prek` hooks, fix quote/multi-item parsing (`278cf8bcf`), resolve `pre-push` lint (`9bafd387b`) | [Step 8: Setting Up the AgentsView Plugin to Debug Itself](docs/tutorial.md#step-8-setting-up-the-agentsview-plugin-to-debug-itself) |
-| **Step 9** | Seven practical EGM lessons and troubleshooting table | [Step 9: Takeaways and Troubleshooting](docs/tutorial.md#step-9-takeaways-and-troubleshooting) |
+| **Setup** | Required tools, EGM plugin, and generating starter traces | [Prerequisites](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#prerequisites) |
+| **Step 1** | Install upstream `agentsview` and inspect traces in the web UI | [Step 1: Install Upstream AgentsView and Inspect Your Traces](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-1-install-upstream-agentsview-and-inspect-your-traces) |
+| **Step 2** | Clone upstream, `/egm-bootstrap` (`152 EGM.md`), drift report, and commit | [Step 2: Clone Upstream and Bootstrap EGM Contracts](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-2-clone-upstream-and-bootstrap-egm-contracts) |
+| **Step 3** | Wire `agentsview-elephant`, rebase onto upstream, and fork via `gh` | [Step 3: Wire the Elephant Skill, Rebase, and Fork](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-3-wire-the-elephant-skill-rebase-and-fork) |
+| **Step 4** | `/agy-customizations` audit, abandoned vs. clean brainstorm, `/egm-draft` pivot | [Step 4: Audit, Brainstorm, and Draft the Plugin Spec](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-4-audit-brainstorm-and-draft-the-plugin-spec) |
+| **Step 5** | Five-stage `/egm-review` and Blocker #1 on MCP shadowing | [Step 5: Run the Five-Stage Goldfish Review](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-5-run-the-five-stage-goldfish-review) |
+| **Step 6** | Implement spec (`ba5feb792`), `make build-release`, atomic install | [Step 6: Implement, Build, and Install AgentsView](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-6-implement-build-and-install-agentsview) |
+| **Step 7** | Install plugin, hit API v54/v55 + `agentsview-traces_agentsview`, read traces | [Step 7: Install the Project Plugin, Hit the Live Gotchas, and Review the Traces](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-7-install-the-project-plugin-hit-the-live-gotchas-and-review-the-traces) |
+| **Step 8** | Install plugin inside `agentsview`, wire `prek` hooks, fix quote/multi-item parsing (`278cf8bcf`), resolve `pre-push` lint (`9bafd387b`) | [Step 8: Setting Up the AgentsView Plugin to Debug Itself](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-8-setting-up-the-agentsview-plugin-to-debug-itself) |
+| **Step 9** | Seven practical EGM lessons and troubleshooting table | [Step 9: Takeaways and Troubleshooting](https://domesticmouse.github.io/agentsview-tutorial/tutorial/#step-9-takeaways-and-troubleshooting) |
 
-Start here: **[Read the Full Tutorial](docs/tutorial.md)**.
+Start here: **[Read the Full Tutorial](https://domesticmouse.github.io/agentsview-tutorial/tutorial/)**.
 
 ## Building and Previewing the Static Site Locally
 

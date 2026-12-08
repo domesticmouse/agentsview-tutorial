@@ -10,6 +10,7 @@ const NOTES_SCREENSHOTS_DIR = path.join(NOTES_DIR, "screenshots");
 const NOTES_ARTIFACTS_DIR = path.join(NOTES_DIR, "artifacts");
 const SITE_DIR = path.join(ROOT_DIR, "_site");
 const FORK_BLOB_BASE = "https://github.com/domesticmouse/agentsview/blob/main/";
+const PAGES_BASE = "https://domesticmouse.github.io/agentsview-tutorial/";
 
 function artifactSlug(filename) {
   return filename
@@ -86,6 +87,16 @@ function rewriteHref(rawHref, sourcePage) {
     if (match) {
       return `${FORK_BLOB_BASE}${match[1]}${match[2] ?? ""}`;
     }
+  }
+
+  if (rawHref.startsWith(PAGES_BASE)) {
+    const rest = rawHref.slice(PAGES_BASE.length);
+    const hashIdx = rest.indexOf("#");
+    const routePath = hashIdx >= 0 ? rest.slice(0, hashIdx) : rest;
+    const fragment = hashIdx >= 0 ? rest.slice(hashIdx) : "";
+    const trimmed = routePath.replace(/^\/+|\/+$/g, "");
+    const normalizedRoute = trimmed ? `/${trimmed}/` : "/";
+    return relativeRouteHref(sourcePage.urlDir, normalizedRoute, fragment);
   }
 
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(rawHref)) {
