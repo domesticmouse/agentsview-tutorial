@@ -2,18 +2,19 @@
 
 The joy of pointing a local observability tool at your coding agent is watching all those hidden tool calls, token counts, and subagent fans light up in a clean web UI. The frustration is realising five minutes later that while *you* can inspect those traces in a browser, the agent itself is still flying blind—or, at best, peeking through a five-tool memory keyhole (`agentsview mcp --profile memory`) that cannot read tool calls, file edits, subagent trees, usage costs, or quality signals.
 
-This tutorial walks through a real, unfiltered run-through of fixing that gap in [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) using Google Antigravity and the **Elephant-Goldfish Model (EGM)**—from bootstrapping 152 `EGM.md` architectural contracts, through an abandoned brainstorm, a mid-draft design reversal, a five-stage Goldfish review whose top blocker we cheerfully ignored, and an implementation that revealed an unexpected twist the moment we restarted the MCP server.
+This tutorial walks through a real, unfiltered run-through of fixing that gap in [`kenn-io/agentsview`](https://github.com/kenn-io/agentsview) using Google Antigravity and the **Elephant-Goldfish Model (EGM)**—from bootstrapping 152 `EGM.md` architectural contracts, through an abandoned brainstorm, a mid-draft design reversal, a five-stage Goldfish review whose top blocker we cheerfully ignored, an implementation that revealed an unexpected twist the moment we restarted the MCP server, and finally closing the loop by turning the plugin loose on `agentsview` itself (with `prek` Git hooks catching yesterday's lint debt along the way).
 
-Every commit hash, token count, cost figure, screenshot, and artifact in this guide comes straight from the `2026-12-08` execution traces recorded by `agentsview` itself.
+Every commit hash, token count, cost figure, screenshot, and artifact in this guide comes straight from the execution traces recorded by `agentsview` itself.
 
 ```mermaid
 flowchart TD
   S1["Step 1: Install AgentsView<br/>(agentsview serve + inspect traces)"] --> S2["Step 2: /egm-bootstrap<br/>(152 EGM.md + 39 drift fixes)"]
   S2 --> S3["Step 3: Wire Elephant & Fork<br/>(SKILL.md + AGENTS.md + rebase + gh fork)"]
-  S3 --> S4["Step 4: Interop Audit, Brainstorm & Draft<br/>(bc98d201 abandoned -> a53f98a1 spec)"]
+  S3 --> S4["Step 4: Interop Audit, Brainstorm & Draft<br/>(abandoned start -> vetted spec)"]
   S4 --> S5["Step 5: Five-Stage Goldfish Review<br/>(/egm-review + Blocker #1 warning)"]
   S5 --> S6["Step 6: Implement & Install<br/>(ba5feb792 + make build-release)"]
   S6 --> S7["Step 7: Project Plugin & Trace Review<br/>(API v54/v55 + agentsview-traces_agentsview)"]
+  S7 --> B1["Bonus: Dogfood AgentsView on Itself<br/>(prek hooks + Quote fix 278cf8bcf + lint 9bafd387b)"]
 ```
 
 ### Summary of the Journey
@@ -21,12 +22,13 @@ flowchart TD
 | Step | What Happened | Key Output / Commit | Trace Highlights |
 | :--- | :--- | :--- | :--- |
 | **1** | Installed upstream `agentsview`, launched `agentsview serve` | Local SQLite archive + web UI on `:8080` | Upstream MCP docs cover Claude Code and Codex, not Antigravity full traces |
-| **2** | Cloned `kenn-io/agentsview` and ran `/egm-bootstrap` | 152 `EGM.md` files (`2dbbf5733`) | `efb79104`: 52 direct / 478 total subagents, 39 drifted contracts fixed to 0 (`US$103.67`) |
-| **3** | Wired `agentsview-elephant`, pulled upstream, forked with `gh` | `SKILL.md` (`544743021`), `AGENTS.md` (`38ace58c1`) | `bb06ce7e`: Interactive `git pull --rebase origin` onto `890afb1c9` (`US$2.62`) |
-| **4** | Audited Antigravity interop, brainstormed, drafted spec | `docs/designs/antigravity-project-plugin.md` (`6b44033a1`) | `bc98d201` abandoned (`US$1.67`); `a53f98a1` + `2530f2dd` miss (`US$13.43`) |
-| **5** | Ran 5-stage interactive `/egm-review` | 5 Goldfish reports (3 Blockers across Stages 5–9) | `1e1d89c5`: 10 subagent reviews; Blocker #1 flagged unverified MCP shadowing (`US$6.09`) |
-| **6** | Implemented spec, built release binary, installed atomically | `internal/antigravityplugin` + CLI (`ba5feb792`) | `b88e9a30`: 12 files (`+2110/-8`), `v0.50.0-69-gba5feb792` (`US$5.50`) |
+| **2** | Cloned `kenn-io/agentsview` and ran `/egm-bootstrap` | 152 `EGM.md` files (`2dbbf5733`) | 52 direct / 478 total subagents, 39 drifted contracts fixed to 0 (`US$103.67`) |
+| **3** | Wired `agentsview-elephant`, pulled upstream, forked with `gh` | `SKILL.md` (`544743021`), `AGENTS.md` (`38ace58c1`) | Interactive `git pull --rebase origin` onto `890afb1c9` (`US$2.62`) |
+| **4** | Audited Antigravity interop, brainstormed, drafted spec | `docs/designs/antigravity-project-plugin.md` (`6b44033a1`) | Initial over-scoped brainstorm abandoned (`US$1.67`); clean spec + standalone `/egm-draft` miss (`US$13.43`) |
+| **5** | Ran 5-stage interactive `/egm-review` | 5 Goldfish reports (3 Blockers across Stages 5–9) | 10 subagent reviews; Blocker #1 flagged unverified MCP shadowing (`US$6.09`) |
+| **6** | Implemented spec, built release binary, installed atomically | `internal/antigravityplugin` + CLI (`ba5feb792`) | 12 files (`+2110/-8`), `v0.50.0-69-gba5feb792` (`US$5.50`) |
 | **7** | Installed workspace plugin, restarted MCP, queried traces | `.agents/plugins/agentsview-traces/` | Exposed `agentsview-traces_agentsview` (23 tools) alongside global `agentsview` (5 tools) |
+| **Bonus** | Installed plugin inside `agentsview`, wired `prek` hooks, fixed Antigravity quote/multi-item prompts, resolved `pre-push` lint findings | Plugin (`cc76bb54d`), quote/multi-item parser + data v212 (`278cf8bcf`), lint fixes (`9bafd387b`) | Self-debugged live trace (`US$9.69`); `pre-push` `golangci-lint` caught 3 pre-existing issues from `ba5feb792`; final install `v0.50.0-72-g9bafd387b` (`US$0.94`) |
 
 ---
 
@@ -108,11 +110,11 @@ From the UI, it looks like 16 parallel workers sweep the repository and wrap up.
 
 ![Antigravity running 16 parallel EGM subagents across the codebase](../notes/screenshots/EGM-16-Subagents.png)
 
-Inspecting the actual trace (`efb79104`) afterwards reveals how much work happened under the hood:
+Inspecting the actual trace afterwards reveals how much work happened under the hood:
 
 - The coordinator initially launched 16 read-only `egm-bootstrap-orchestrator` subagents, hit the read-only tool constraint, and immediately relaunched **16 write-enabled `egm-worker` subagents**.
 - Those workers generated **152 `EGM.md` contracts** (`+5,198` insertions) across the tree—Peanuts for leaf packages and Hay blueprints for parent directories—followed by **5 parallel read-only verifiers**.
-- All told, the bootstrap session (`efb79104`) spawned **52 direct child sessions and 478 total subagent sessions**, burning **4.86M output tokens** at a computed cost of **US$103.67** (78% of the entire day's spend).
+- All told, the bootstrap session spawned **52 direct child sessions and 478 total subagent sessions**, burning **4.86M output tokens** at a computed cost of **US$103.67** (78% of the initial build run's spend).
 
 When the workers finish, EGM asks whether to run a **Drift Report** to check the newly minted contracts against the actual source files.
 
@@ -169,7 +171,7 @@ git pull origin
 ```
 
 > [!WARNING]
-> **Real-world rebase gotcha:** In `bb06ce7e`, `origin/main` had advanced by 5 upstream commits while we had 3 local EGM/skill commits, and `pull.rebase` was unset. `git pull origin` stopped and asked how to reconcile the diverged branches. Choosing **`git pull --rebase origin`** replayed the 3 local commits cleanly onto upstream `890afb1c9` (making `38ace58c1` the new `HEAD`) with zero conflicts because `EGM.md` never clashed with human-maintained files.
+> **Real-world rebase gotcha:** In our run, `origin/main` had advanced by 5 upstream commits while we had 3 local EGM/skill commits, and `pull.rebase` was unset. `git pull origin` stopped and asked how to reconcile the diverged branches. Choosing **`git pull --rebase origin`** replayed the 3 local commits cleanly onto upstream `890afb1c9` (making `38ace58c1` the new `HEAD`) with zero conflicts because `EGM.md` never clashed with human-maintained files.
 
 Now ask Antigravity to fork `kenn-io/agentsview` with `gh`, reparent `origin` to your fork and `upstream` to `kenn-io/agentsview`, and push:
 
@@ -186,9 +188,9 @@ Please use `gh` to create a fork of this repo in github.com/<your-user>, reparen
 Start a **new conversation** and ask Antigravity to inspect how `agentsview` interacts with Antigravity's customisation system before proposing changes.
 
 > [!NOTE]
-> **The false start (`bc98d201`):** In our first attempt at this step, we jumped into `/egm-brainstorm` asking for native plugins, skills, `agent setup`, and `doctor memory` support all at once. It immediately collided with `go.kenn.io/kit` (which owns `agent setup` plumbing and was out of scope) and Claude-specific files under `plugins/agentsview-memory/`. Rather than wrestling an over-scoped thread, we opened a fresh session (`a53f98a1`) and started tighter.
+> **The false start:** In our first attempt at this step, we jumped into `/egm-brainstorm` asking for native plugins, skills, `agent setup`, and `doctor memory` support all at once. It immediately collided with `go.kenn.io/kit` (which owns `agent setup` plumbing and was out of scope) and Claude-specific files under `plugins/agentsview-memory/`. Rather than wrestling an over-scoped thread, we opened a fresh session and started tighter.
 
-In the clean session (`a53f98a1`), start with a read-only audit:
+In the clean session, start with a read-only audit:
 
 ```text
 /agy-customizations please review this codebase for interoperability with Antigravity.
@@ -208,10 +210,10 @@ Over seven crisp, one-question-at-a-time turns, we narrowed the problem down to 
 3. **VCS hygiene:** Keep the generated files **safe to commit to git** (no local binary paths, secrets, or `AGENTSVIEW_MEMORY_*` URLs).
 4. **Scope:** Target single-machine use first, with **just the config** (`plugin.json` and `mcp_config.json`, no bundled skills, rules, or hooks), initially imagining a separate server name.
 
-At the readiness gate, select **`Review with Goldfishes`**. In `a53f98a1`, `egm-synthesizer` did not have nested subagent-spawning tools, so the parent session dispatched all **7 parallel Goldfish reviewers** (`egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-implementation-readiness`, `egm-structural`, and `egm-inventive-catalyst`) directly and compiled the [Concept Brief](../notes/artifacts/concepts_brief.md).
+At the readiness gate, select **`Review with Goldfishes`**. In our run, `egm-synthesizer` did not have nested subagent-spawning tools, so the parent session dispatched all **7 parallel Goldfish reviewers** (`egm-design`, `egm-codebase-details`, `egm-zoom-out`, `egm-comprehension`, `egm-implementation-readiness`, `egm-structural`, and `egm-inventive-catalyst`) directly and compiled the [Concept Brief](../notes/artifacts/concepts_brief.md).
 
 > [!IMPORTANT]
-> **Stay in the same conversation for `/egm-draft`:** Between `concepts_brief.md` and drafting, we accidentally ran `/egm-draft` in a brand-new conversation (`2530f2dd`). It failed immediately because `concepts_brief.md` lives inside the brainstorm session's artifact directory, not in the git workspace. Switch back to the brainstorm thread (`a53f98a1`) and run `/egm-draft` there.
+> **Stay in the same conversation for `/egm-draft`:** Between `concepts_brief.md` and drafting, we accidentally ran `/egm-draft` in a brand-new conversation. It failed immediately because `concepts_brief.md` lives inside the brainstorm session's artifact directory, not in the git workspace. Switch back to the brainstorm thread and run `/egm-draft` there.
 
 In that same session, launch `/egm-draft`:
 
@@ -241,7 +243,7 @@ At Step 6.1 reconciliation, Antigravity caught the contradiction between `concep
 
 ## Step 5: Run the Five-Stage Goldfish Review
 
-Start a **new conversation** (`1e1d89c5`) so the Goldfish reviewers approach the spec cold, without any bias from the brainstorming thread:
+Start a **new conversation** so the Goldfish reviewers approach the spec cold, without any bias from the brainstorming thread:
 
 ```text
 /egm-review @docs/designs/antigravity-project-plugin.md
@@ -271,7 +273,7 @@ On a production feature, this is where you stop and run `/egm-resolve` (or test 
 
 ## Step 6: Implement, Build, and Install AgentsView
 
-Start a **new conversation** (`b88e9a30`) and hand the spec to Antigravity:
+Start a **new conversation** and hand the spec to Antigravity:
 
 ```text
 Implement @docs/designs/antigravity-project-plugin.md
@@ -363,40 +365,139 @@ In hindsight, `egm-zoom-out` was completely right: Option C's single-server shad
 
 ### What the Full Traces Actually Showed
 
-With `agentsview-traces_agentsview` live, querying `get_usage_summary`, `get_session_usage`, `get_child_sessions`, and `get_quality_signals` across the `2026-12-08` `agentsview` project sessions gave a crystal-clear accounting of the entire day:
+With `agentsview-traces_agentsview` live, querying `get_usage_summary`, `get_session_usage`, `get_child_sessions`, and `get_quality_signals` across the initial Steps 2–6 build run gave a crystal-clear accounting of the build so far:
 
 - **Totals:** **503 sessions** (7 top-level + **496 subagents**), **US$132.98** computed cost, **85.5% cache hit rate** (saving **US$392.45** compared to uncached pricing), **42.1M** uncached input tokens, **247.6M** cache-read tokens, and **5.47M** output tokens across `gemini-4-hydrogen` and `gemini-4-neon`.
-- **Where the cost actually went:** Bootstrapping `EGM.md` (`efb79104`) spawned **478 subagents** (52 direct) and accounted for **US$103.67 (78.0%)** of the day's spend. Implementing the entire 12-file CLI feature and building the release binary (`b88e9a30`) cost **US$5.50**—less than the five-stage Goldfish review (`1e1d89c5`, **US$6.09**) and less than half of brainstorming and drafting (`a53f98a1`, **US$13.26**).
+- **Where the cost actually went:** Bootstrapping `EGM.md` spawned **478 subagents** (52 direct) and accounted for **US$103.67 (78.0%)** of the initial build spend. Implementing the entire 12-file CLI feature and building the release binary cost **US$5.50**—less than the five-stage Goldfish review (**US$6.09**) and less than half of brainstorming and drafting (**US$13.26**).
 - **Quality & health:** All 7 top-level sessions earned **Grade A** (average health score **98.3**), with **0** compactions, **0** edit churn, **0** frustration markers, and **0** runaway tool loops.
 
-| Session | Stage | Subagents | Output Tokens | Peak Context | Computed Cost |
+| Step | Stage | Subagents | Output Tokens | Peak Context | Computed Cost |
 | :--- | :--- | -: | -: | -: | -: |
-| `efb79104` | EGM Bootstrap + Drift Report + Fix | 478 (52 direct) | 4,858,031 | 513,313 | US$103.67 |
-| `bb06ce7e` | `agentsview-elephant` Skill + `git pull` + Fork | 0 | 32,757 | 131,591 | US$2.62 |
-| `bc98d201` | *(Abandoned)* Over-scoped Brainstorm #1 | 0 | 25,446 | 238,114 | US$1.67 |
-| `a53f98a1` | Interop #2 + Brainstorm + `/egm-draft` + Spec | 8 | 238,374 | 374,338 | US$13.26 |
-| `2530f2dd` | *(Failed)* Standalone `/egm-draft` in new chat | 0 | 1,480 | 37,807 | US$0.17 |
-| `1e1d89c5` | Five-Stage Goldfish Review | 10 | 227,809 | 324,293 | US$6.09 |
-| `b88e9a30` | Implement + `make build-release` + Install | 0 | 83,848 | 308,128 | US$5.50 |
-| **Total** | **All `2026-12-08` `agentsview` traces** | **496** | **5,467,745** | — | **US$132.98** |
+| Step 2 | EGM Bootstrap + Drift Report + Fix | 478 (52 direct) | 4,858,031 | 513,313 | US$103.67 |
+| Step 3 | `agentsview-elephant` Skill + `git pull` + Fork | 0 | 32,757 | 131,591 | US$2.62 |
+| Step 4 | *(Abandoned)* Over-scoped Brainstorm #1 | 0 | 25,446 | 238,114 | US$1.67 |
+| Step 4 | Interop #2 + Brainstorm + `/egm-draft` + Spec | 8 | 238,374 | 374,338 | US$13.26 |
+| Step 4 | *(Failed)* Standalone `/egm-draft` in new chat | 0 | 1,480 | 37,807 | US$0.17 |
+| Step 5 | Five-Stage Goldfish Review | 10 | 227,809 | 324,293 | US$6.09 |
+| Step 6 | Implement + `make build-release` + Install | 0 | 83,848 | 308,128 | US$5.50 |
+| **Total** | **Initial Steps 2–6 `agentsview` traces** | **496** | **5,467,745** | — | **US$132.98** |
+
+---
+
+## Bonus: Setting Up the AgentsView Plugin to Debug Itself
+
+The real magic of AI-assisted development kicks in once the agent can verify its own work. Right now, `agentsview` can inspect traces for other workspaces—so the obvious next move is to install the workspace plugin inside the `agentsview` repository itself and put it to work debugging its own Antigravity parser.
+
+Specifically, `agentsview` renders user prompts as plain Markdown, and whenever you use Antigravity's **Quote** feature to reference part of an earlier response in a follow-up prompt, that quote vanishes or breaks in the rendered trace. Let's close the loop and let Antigravity diagnose the bug from its own live conversation trace.
+
+Start a **new conversation** in the `agentsview` Antigravity project and enter:
+
+```text
+Please install the agentsview plugin in this project.
+```
+
+Antigravity runs `agentsview agent antigravity install` (using `~/.local/bin/agentsview`), confirms `agentsview agent antigravity check` reports `status: ready` with both `.agents/plugins/agentsview-traces/plugin.json` and `mcp_config.json` current, and commits them on `main` as `cc76bb54d`.
+
+### Side Quest: Installing `prek` for Git Hooks
+
+While verifying that commit, Antigravity noticed the repository is configured to use [`prek`](https://github.com/j178/prek)—a fast Rust drop-in replacement for `pre-commit` wired up in `prek.toml`—and asked for clearance to run it. Knowing `prek` wasn't installed yet, we asked Antigravity to research the tool first, then installed it in a terminal with Homebrew:
+
+```console
+$ brew install prek
+==> Downloading bottle manifests
+✔︎ Bottle Manifest prek (0.6.1)                                                                                                      Verified     15.1KB/ 15.1KB
+==> Fetching downloads for: prek
+✔︎ Bottle prek (0.6.1)                                                                                                               Downloaded    5.4MB/  5.4MB
+==> Pouring prek--0.6.1.arm64_golden_gate.bottle.tar.gz
+🍺  /opt/homebrew/Cellar/prek/0.6.1: 12 files, 11.3MB
+==> Caveats
+zsh completions have been installed to:
+  /opt/homebrew/share/zsh/site-functions
+```
+
+Tell Antigravity:
+
+```text
+prek is now installed
+```
+
+Antigravity runs `make install-hooks` (`prek install -f`) to wire both `pre-commit` (`make lint-config-check lint-sql`, `mdformat` via `uvx`) and `pre-push` (`make lint-golangci-ci`, `make lint-huma`, `make nilaway`) Git hooks, and checks `cc76bb54d` with `prek run`. Reload or reopen the `agentsview` project if needed so Antigravity activates the newly installed `agentsview-traces` workspace plugin before inspecting traces.
+
+### Back to the Main Adventure: Dealing with Quotes
+
+Now prompt Antigravity to debug itself by quoting a line from its previous response directly in your prompt:
+
+```text
+There is an issue with AgentsView when it renders prompts that contains quotes. Let me include a quote from your response to the previous prompt so you can debug by inspecting the trace for this conversation. 
+
+Quote: [Quote](textBlock;label:Quote:Git%20status%3A%20Working%20tree%20is%20clean%3B%20no%20tracked%20files%20were%20modified%2C%20so%20no%20new%20commit%20was%20made.) 
+```
+
+By comparing its own trace in `get_messages` against Antigravity's raw SQLite protobuf payload, Antigravity immediately uncovered **two bugs** in `antigravityUserInputText` inside `internal/parser/antigravity.go`:
+
+1. Inside `ContextScopeItem`, the decoder only handled `slash_command` (field `27`) and ignored `text_block` (field `11`) quotes as well as `file` (field `1`) and `directory` (field `2`, `PathScopeItem`) mentions.
+2. It returned immediately on the **first** non-empty `text` item (originally written to skip T3 Code's trailing `<runtime_info>` wrapper), silently dropping the quote and everything after it—which also truncated multi-segment prompts, inline or multiple `/slash` commands, and `@[file]`/`@[directory]` mentions.
+
+Encourage Antigravity to fix **all** of those issues rather than patching just a single quote. Commit `278cf8bcf` (`fix(antigravity): preserve quotes and multi-item user prompts`) updates `antigravityUserInputText` to iterate over every `CortexStepUserInput.items` entry (rendering `TextBlock` quotes as Markdown blockquotes `> ...`, `PathScopeItem` mentions as `@[path]`, and preserving inline `/slash` commands and multi-segment text while still skipping `<runtime_info>`), bumps `dataVersion` from `211` to `212` with a scoped in-place upgrade for `antigravity` and `antigravity-cli`, and adds synthetic corpus fixtures plus unit and scoped-upgrade integration tests.
+
+Rebuild and install the updated binary:
+
+```text
+Please install at $HOME/.local/bin/agentsview
+```
+
+That builds and atomically installs `v0.50.0-71-g278cf8bcf`.
+
+> [!WARNING]
+> **Window reload isn't enough when `dataVersion` bumps:** After replacing the binary and restarting `agentsview serve` in the shell (which upgraded the daemon to data version `212`), every MCP call from Antigravity immediately failed with `daemon data version 212 is incompatible with client data version 211`. Even reloading the Antigravity window left the Language Server's old `agentsview mcp` stdio child process alive on v211. Only fully quitting and restarting Antigravity (alongside restarting `agentsview serve`) spawned the updated MCP client—at which point `get_messages` returned the reparsed prompt with a clean `> Git status: Working tree is clean; no tracked files were modified, so no new commit was made.` blockquote.
+
+### Side Quest, Part 2: `prek` Blocks `git push`
+
+With `prek` hooks active, pushing the quote fix triggers the `pre-push` suite (`Check Huma API contract`, `golangci-lint`, `NilAway`):
+
+```text
+git push
+```
+
+`Check Huma API contract` passed, and then `git push` failed because `golangci-lint` wasn't installed yet (`golangci-lint not found. Install with: make lint-tools`). Asking Antigravity to `git push` forced it to diagnose and fix the hook environment itself—it ran `make lint-tools` (installing `golangci-lint` `v2.14.0` into `$HOME/go/bin/golangci-lint`) and re-ran `git push` with `$HOME/go/bin` on `PATH`. The joy of having an LLM debug everything!
+
+### Back to the Main Adventure, Again: Guardrails Catch Yesterday's Lint Debt
+
+Once `golangci-lint` actually executed during `pre-push`, our brand-new quote fix (`278cf8bcf`) passed with **0 issues**—and the linter immediately caught **3 pre-existing issues** from Step 6's `ba5feb792` commit, which had landed back when `golangci-lint` was absent:
+
+- `nilerr` in `cmd/agentsview/skills.go` (`resolveSkillInstallRoot` returning `cwd, nil` when `gitRootDir` errors)
+- `nilerr` in `internal/antigravityplugin/plugin.go` (`isSubpath` returning `false, nil` when `filepath.Rel` errors)
+- `perfsprint` in `cmd/agentsview/agent_antigravity.go` (`fmt.Sprintf` with a single `%s` that can be plain string concatenation)
+
+Have Antigravity fix every finding the pre-commit/pre-push hooks raised. It patched all three files, verified `go fmt ./...`, `make vet`, targeted unit tests, and `prek` hooks, committed `9bafd387b` (`fix(lint): resolve nilerr and perfsprint findings in antigravity CLI`), passed `golangci-lint`, `Check Huma API contract`, and `NilAway`, and pushed `ba5feb792..9bafd387b` cleanly to `origin/main`.
+
+Finish up with one last build-and-install pass (`Please install at $HOME/.local/bin/agentsview`) to bring both the local binary and live MCP server to `v0.50.0-72-g9bafd387b`, and add `$HOME/go/bin` to your shell `PATH` so future `git push` runs find `golangci-lint` automatically.
+
+This is a prime example of wiring guardrails to force an LLM (and humans) to conform to engineering best practices: without `prek` and `golangci-lint`, those three subtle issues slipped quietly onto `main`; the moment the hooks were active, they blocked the push until the agent cleaned them up.
+
+From the AgentsView trace, the entire self-debugging loop (plugin install, `prek` setup, quote/multi-item parser fix, rebuild, and `pre-push` lint cleanup) completed in a single Grade A session for **US$9.69** (`102,096` output tokens), followed by **US$0.94** (`14,255` output tokens) for the final `v0.50.0-72-g9bafd387b` install and live MCP check.
 
 ---
 
 ## Step 8: Takeaways and Troubleshooting
 
-### Five Lessons from Running EGM End-to-End
+### Seven Lessons from Running EGM End-to-End
 
 1. **Test runtime assumptions before building CLI scaffolding.** If a spec hinges on how an external host loads 20 lines of JSON (like Option C MCP shadowing), run that 60-second empirical test before writing a new `internal/` package.
-2. **Expect `/egm-bootstrap` to be your biggest one-time cost.** Mapping 152 directories with parallel subagents, verifiers, and drift fixers cost **US$103.67** (78% of the run), while implementing from the vetted spec cost **US$5.50**.
+2. **Expect `/egm-bootstrap` to be your biggest one-time cost.** Mapping 152 directories with parallel subagents, verifiers, and drift fixers cost **US$103.67** (78% of the initial run), while implementing from the vetted spec cost **US$5.50**.
 3. **Keep `/egm-brainstorm` and `/egm-draft` in the same thread; isolate `/egm-review` and Implementation.** `/egm-draft` expects `concepts_brief.md` in the current conversation's artifact directory, whereas `/egm-review` and implementation want clean context windows.
 4. **Always wire `agentsview-elephant` right after bootstrapping.** Keeping contracts in `EGM.md` prevents merge conflicts with `README.md`, and adding `.agents/skills/<project>-elephant/SKILL.md` + an `AGENTS.md` rule ensures Antigravity actually reads them.
-5. **Restart Antigravity's MCP servers whenever you replace the `agentsview` binary.** Daemon API bumps (like v54 -> v55) leave existing stdio MCP subprocesses stranded until refreshed.
+5. **Restart Antigravity (and `agentsview serve`) whenever daemon API or data versions bump.** Both API bumps (v54 -> v55) and `dataVersion` bumps (211 -> 212) leave existing `agentsview mcp` stdio subprocesses stranded; if a window reload leaves the Language Server's child process running, refresh in the **MCP Servers** panel or fully quit and reopen Antigravity.
+6. **Close the loop so the agent can verify its own work.** Installing the plugin inside `agentsview` itself turned a vague "quotes look broken in prompts" report into an exact protobuf diagnosis and multi-item parser fix straight from the live trace.
+7. **Wire Git hooks and linters early as LLM guardrails.** Missing `prek` and `golangci-lint` in Step 6 let three lint findings slip into `main`; installing `prek` (`make install-hooks`) and `golangci-lint` (`make lint-tools`) blocked `git push` until Antigravity fixed every one of them.
 
 ### Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
 | `daemon API version 55 is incompatible with client API version 54` | Installed a newer `agentsview` binary while Antigravity is still running the old stdio MCP process | Restart/refresh the `agentsview` MCP server in Antigravity (or run `agentsview daemon restart`) |
+| `daemon data version 212 is incompatible with client data version 211` | `agentsview serve` upgraded to the new `dataVersion`, while a window reload left the Language Server's older `agentsview mcp` child process alive | Refresh the server in Antigravity's **MCP Servers** panel or fully quit and restart Antigravity (and restart `agentsview serve` for the web UI) |
+| `git push` fails with `golangci-lint not found. Install with: make lint-tools` | `prek` `pre-push` hooks are active without `golangci-lint` installed or on `PATH` | Run `make lint-tools` and add `$HOME/go/bin` to your shell `PATH` |
 | Workspace plugin shows up as `agentsview-traces_agentsview` alongside `agentsview` | Antigravity namespaces plugin MCP servers as `<plugin-name>_<server-key>` instead of shadowing global keys | Use `agentsview-traces_agentsview` for full trace review, or temporarily toggle off the global `agentsview` memory server if you want a single process |
 | `/egm-draft` says `No concepts_brief.md or discussion_summary.md was found` | Opened a fresh conversation after `/egm-brainstorm` | Switch back to the `/egm-brainstorm` conversation where `concepts_brief.md` was created and run `/egm-draft` there |
 | `git pull origin` stops on diverged branches after `/egm-bootstrap` | Local `EGM.md`/skill commits and new upstream commits on `origin/main` with `pull.rebase` unset | Run `git pull --rebase origin` to replay your local commits cleanly on top of upstream |

@@ -119,7 +119,7 @@ Agy will stage all 152 `EGM.md` files and write an informative commit message (`
 
 ## Making sure AGY Uses the EGM Bootstrap info
 
-Start a new conversation (`bb06ce7e`). For `agy` CLI, use the `/clear` command.
+Start a new conversation. For `agy` CLI, use the `/clear` command.
 For Agy Desktop click the `+` button next to the project.
 This is to reduce context pressure, and clarify the context before starting a new task.
 
@@ -211,7 +211,7 @@ This is where, on a real project, you would socialise this document and get buy-
 
 ## Goldfish Review of the Spec
 
-Start a new conversation (`1e1d89c5`). For `agy` CLI, use the `/clear` command.
+Start a new conversation. For `agy` CLI, use the `/clear` command.
 For Agy Desktop click the `+` button next to the project.
 
 Starting a clean conversation is required to give the goldfish a clean context to work in.
@@ -243,7 +243,7 @@ Reading these, we should not proceed without making revisions to the plan. But n
 
 ## Implementation
 
-Start a new conversation (`b88e9a30`). For `agy` CLI, use the `/clear` command.
+Start a new conversation. For `agy` CLI, use the `/clear` command.
 For Agy Desktop click the `+` button next to the project.
 
 Let's implement it anyway.
@@ -296,6 +296,74 @@ $HOME/.local/bin/agentsview version
 $HOME/.local/bin/agentsview agent antigravity --help
 $HOME/.local/bin/agentsview agent antigravity install
 ```
+
+## Bonus: Setting up AgentsView Plugin to debug itself
+
+The magic of AI development kicks in once the AI can verify it's own work.
+In this step you will close this loop in Antigravity with agentsview to debug issue's in AgentsView's handling of Antigravity prompts.
+
+Currently AgentsView uses a plain markdown renderer to render the prompts.
+However, if you use Antigravity's Quote functionality to refer to part of a response in a new prompt, the AgentsView renderer breaks.
+So, install the AgentsView agent support in the agentsview development environment, and have it debug itself.
+
+Start a new conversation in the agentsview Antigravity project and, enter the following prompt:
+
+```text
+Please install the agentsview plugin in this project.
+```
+
+### Side quest: Prek
+
+The AgentsView project is configured to use Prek for Git hooks. 
+I asked Antigravity to research Prek when it asked for clearance to run the tool, which I knew was not installed.
+Antigravity researched the tool, and I installed it in a console window using `brew`.
+
+```console
+$ brew install prek
+==> Downloading bottle manifests
+✔︎ Bottle Manifest prek (0.6.1)                                                                                                      Verified     15.1KB/ 15.1KB
+==> Fetching downloads for: prek
+✔︎ Bottle prek (0.6.1)                                                                                                               Downloaded    5.4MB/  5.4MB
+==> Pouring prek--0.6.1.arm64_golden_gate.bottle.tar.gz
+🍺  /opt/homebrew/Cellar/prek/0.6.1: 12 files, 11.3MB
+==> Caveats
+zsh completions have been installed to:
+  /opt/homebrew/share/zsh/site-functions
+```
+
+### Back to the main adventure: Dealing with Quotes
+
+Prompt Antigravity to debug itself.
+
+```text
+There is an issue with AgentsView when it renders prompts that contains quotes. Let me include a quote from your response to the previous prompt so you can debug by inspecting the trace for this conversation. 
+
+Quote: [Quote](textBlock;label:Quote:Git%20status%3A%20Working%20tree%20is%20clean%3B%20no%20tracked%20files%20were%20modified%2C%20so%20no%20new%20commit%20was%20made.) 
+```
+
+As a result of this prompt, Antigravity inspects the code, looks at the current traces, and finds more issues.
+Encourage Antigravity to fix all the issues.
+
+Once the fix is complete, update the installed version:
+
+```text
+Please install at $HOME/.local/bin/agentsview
+```
+
+This will cause Antigravity to build and install an updated version of AgentsView, this time with working quotes in prompts.
+Once it is installed, restart any running AgentsView processes, including the MCP server inside of Antigravity.
+For me, this required restarting Antigravity to update the AgentsView MCP server and the AgentsView process I was running in a shell for the AgentsView Web UI.
+
+## Side quest, part 2
+
+Now that Prek is installed, attempting to push the updated repo fails on git pre-submit hooks. 
+On the upside, asking Antigravity to push this update will force Antigravity to debug the debug hook issue.
+The joy of having an LLM debug everything!
+
+## Back to the main adventure, again
+
+The pre-commit hooks raised issues. Have Agy fix the issues the pre-commit hooks found. 
+This is prime example of adding guard rails to force an LLM to conform to a best practice.
 
 ### Live verification & empirical findings
 
