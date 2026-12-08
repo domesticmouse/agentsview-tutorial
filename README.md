@@ -37,8 +37,8 @@ By the end of [the tutorial](docs/tutorial.md), your fork of `agentsview` will p
 | **Step 5** | Five-stage `/egm-review` and Blocker #1 on MCP shadowing | [Step 5: Run the Five-Stage Goldfish Review](docs/tutorial.md#step-5-run-the-five-stage-goldfish-review) |
 | **Step 6** | Implement spec (`ba5feb792`), `make build-release`, atomic install | [Step 6: Implement, Build, and Install AgentsView](docs/tutorial.md#step-6-implement-build-and-install-agentsview) |
 | **Step 7** | Install plugin, hit API v54/v55 + `agentsview-traces_agentsview`, read traces | [Step 7: Install the Project Plugin, Hit the Live Gotchas, and Review the Traces](docs/tutorial.md#step-7-install-the-project-plugin-hit-the-live-gotchas-and-review-the-traces) |
-| **Bonus** | Install plugin inside `agentsview`, wire `prek` hooks, fix quote/multi-item parsing (`278cf8bcf`), resolve `pre-push` lint (`9bafd387b`) | [Bonus: Setting Up the AgentsView Plugin to Debug Itself](docs/tutorial.md#bonus-setting-up-the-agentsview-plugin-to-debug-itself) |
-| **Step 8** | Seven practical EGM lessons and troubleshooting table | [Step 8: Takeaways and Troubleshooting](docs/tutorial.md#step-8-takeaways-and-troubleshooting) |
+| **Step 8** | Install plugin inside `agentsview`, wire `prek` hooks, fix quote/multi-item parsing (`278cf8bcf`), resolve `pre-push` lint (`9bafd387b`) | [Step 8: Setting Up the AgentsView Plugin to Debug Itself](docs/tutorial.md#step-8-setting-up-the-agentsview-plugin-to-debug-itself) |
+| **Step 9** | Seven practical EGM lessons and troubleshooting table | [Step 9: Takeaways and Troubleshooting](docs/tutorial.md#step-9-takeaways-and-troubleshooting) |
 
 Start here: **[Read the Full Tutorial](docs/tutorial.md)**.
 

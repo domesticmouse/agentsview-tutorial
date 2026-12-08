@@ -16,7 +16,7 @@ flowchart TD
   S4 --> S5["Step 5: Five-Stage Goldfish Review<br/>(/egm-review + Blocker #1 warning)"]
   S5 --> S6["Step 6: Implement & Install<br/>(ba5feb792 + make build-release)"]
   S6 --> S7["Step 7: Project Plugin & Trace Review<br/>(API v54/v55 + agentsview-traces_agentsview)"]
-  S7 --> B1["Bonus: Dogfood AgentsView on Itself<br/>(prek hooks + Quote fix 278cf8bcf + lint 9bafd387b)"]
+  S7 --> S8["Step 8: Dogfood AgentsView on Itself<br/>(prek hooks + Quote fix 278cf8bcf + lint 9bafd387b)"]
 ```
 
 ### Summary of the Journey
@@ -30,7 +30,7 @@ flowchart TD
 | **5** | Ran 5-stage interactive `/egm-review` | 5 Goldfish reports (3 Blockers across Stages 5–9) | 10 subagent reviews; Blocker #1 flagged unverified MCP shadowing (`US$6.09`) |
 | **6** | Implemented spec, built release binary, installed atomically | `internal/antigravityplugin` + CLI (`ba5feb792`) | 12 files (`+2110/-8`), `v0.50.0-69-gba5feb792` (`US$5.50`) |
 | **7** | Installed workspace plugin, restarted MCP, queried traces | `.agents/plugins/agentsview-traces/` | Exposed `agentsview-traces_agentsview` (23 tools) alongside global `agentsview` (5 tools) |
-| **Bonus** | Installed plugin inside `agentsview`, wired `prek` hooks, fixed Antigravity quote/multi-item prompts, resolved `pre-push` lint findings | Plugin (`cc76bb54d`), quote/multi-item parser + data v212 (`278cf8bcf`), lint fixes (`9bafd387b`) | Self-debugged live trace (`US$9.69`); `pre-push` `golangci-lint` caught 3 pre-existing issues from `ba5feb792`; final install `v0.50.0-72-g9bafd387b` (`US$0.94`) |
+| **8** | Installed plugin inside `agentsview`, wired `prek` hooks, fixed Antigravity quote/multi-item prompts, resolved `pre-push` lint findings | Plugin (`cc76bb54d`), quote/multi-item parser + data v212 (`278cf8bcf`), lint fixes (`9bafd387b`) | Self-debugged live trace (`US$9.69`); `pre-push` `golangci-lint` caught 3 pre-existing issues from `ba5feb792`; final install `v0.50.0-72-g9bafd387b` (`US$0.94`) |
 
 ---
 
@@ -386,7 +386,7 @@ With `agentsview-traces_agentsview` live, querying `get_usage_summary`, `get_ses
 
 ---
 
-## Bonus: Setting Up the AgentsView Plugin to Debug Itself
+## Step 8: Setting Up the AgentsView Plugin to Debug Itself
 
 The real magic of AI-assisted development kicks in once the agent can verify its own work. Right now, `agentsview` can inspect traces for other workspaces—so the obvious next move is to install the workspace plugin inside the `agentsview` repository itself and put it to work debugging its own Antigravity parser.
 
@@ -481,7 +481,7 @@ From the AgentsView trace, the entire self-debugging loop (plugin install, `prek
 
 ---
 
-## Step 8: Takeaways and Troubleshooting
+## Step 9: Takeaways and Troubleshooting
 
 ### Seven Lessons from Running EGM End-to-End
 
