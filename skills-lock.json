@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "bjm-voice": {
+      "commit": "3fe95a041b860d9235c9aaf5b13d768b07ae4d47",
+      "computedHash": "b2e273fb70c037ea7c17f2f9c1b9530effba5f37108233b800d0b5e3584d8ac3",
+      "skillPath": "skills/bjm-voice/SKILL.md",
+      "source": "domesticmouse/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
