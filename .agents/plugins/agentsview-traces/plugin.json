@@ -1,0 +1,12 @@
+{
+  "name": "agentsview-traces",
+  "displayName": "AgentsView Traces",
+  "description": "Full-profile AgentsView MCP server for reviewing agent execution traces, tool calls, file edits, usage, quality signals, and friction findings.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Kenn Software LLC",
+    "url": "https://agentsview.io"
+  },
+  "homepage": "https://agentsview.io/docs/mcp/",
+  "repository": "https://github.com/kenn-io/agentsview"
+}
