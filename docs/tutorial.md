@@ -98,15 +98,15 @@ Antigravity asks three scoping questions one by one before fanning out across th
 
 1. **Which directory path to map?** Choose the root of the repository (`.`).
 
-![Choosing the repository root directory for EGM bootstrap](../notes/screenshots/EGM-Which-Directory.png)
+   ![Choosing the repository root directory for EGM bootstrap](../notes/screenshots/EGM-Which-Directory.png)
 
 2. **How deep to go?** Confirm full-tree bootstrapping (`Yes, proceed with full tree bootstrapping`). There are well over 90 directories across `cmd/`, `internal/`, `frontend/`, `desktop/`, `plugins/`, and `scripts/`.
 
-![Confirming full-tree EGM bootstrapping across 90+ subdirectories](../notes/screenshots/EGM-Full-Bootstrap.png)
+   ![Confirming full-tree EGM bootstrapping across 90+ subdirectories](../notes/screenshots/EGM-Full-Bootstrap.png)
 
 3. **Which filename to generate?** Choose **`EGM.md`** rather than `README.md`. `agentsview` already has a hefty human-maintained root `README.md` and embedded docs checks (`docs/embed_test.go`), so keeping contracts in `EGM.md` leaves upstream documentation untouched and avoids merge pain later. Note that this creates a downstream chore: Antigravity won't read `EGM.md` automatically unless we wire up a skill and rule in Step 3.
 
-![Choosing EGM.md so existing human-maintained README.md files stay untouched](../notes/screenshots/EGM-Where-to-store-bootstrap-info.png)
+   ![Choosing EGM.md so existing human-maintained README.md files stay untouched](../notes/screenshots/EGM-Where-to-store-bootstrap-info.png)
 
 From the UI, it looks like 16 parallel workers sweep the repository and wrap up.
 

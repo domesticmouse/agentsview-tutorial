@@ -281,13 +281,25 @@ function isHorizontalRule(line) {
 }
 
 function matchListLine(line) {
-  const ul = line.match(/^(\s*)[-*+]\s+(.*)$/);
+  const ul = line.match(/^(\s*)([-*+]\s+)(.*)$/);
   if (ul) {
-    return { indent: ul[1].length, ordered: false, content: ul[2] };
+    return {
+      indent: ul[1].length,
+      contentIndent: ul[1].length + ul[2].length,
+      ordered: false,
+      start: 1,
+      content: ul[3],
+    };
   }
-  const ol = line.match(/^(\s*)\d+\.\s+(.*)$/);
+  const ol = line.match(/^(\s*)((\d+)\.\s+)(.*)$/);
   if (ol) {
-    return { indent: ol[1].length, ordered: true, content: ol[2] };
+    return {
+      indent: ol[1].length,
+      contentIndent: ol[1].length + ol[2].length,
+      ordered: true,
+      start: Number(ol[3]),
+      content: ol[4],
+    };
   }
   return null;
 }
@@ -511,6 +523,8 @@ function parseBlocks(markdown, sourcePage, state) {
 
 function parseList(lines, startIndex, baseIndent, ordered, sourcePage, state) {
   const tag = ordered ? "ol" : "ul";
+  const first = matchListLine(lines[startIndex]);
+  const startAttr = ordered && first && first.start !== 1 ? ` start="${first.start}"` : "";
   const items = [];
   let i = startIndex;
 
@@ -529,7 +543,7 @@ function parseList(lines, startIndex, baseIndent, ordered, sourcePage, state) {
         // Peek past blank lines to see if the list item continues indented
         let peek = i + 1;
         while (peek < lines.length && !lines[peek].trim()) peek += 1;
-        if (peek < lines.length && /^\s+/.test(lines[peek])) {
+        if (peek < lines.length && lines[peek].search(/\S/) > baseIndent) {
           const nextMatch = matchListLine(lines[peek]);
           if (!nextMatch || nextMatch.indent > baseIndent) {
             itemLines.push("");
@@ -545,14 +559,14 @@ function parseList(lines, startIndex, baseIndent, ordered, sourcePage, state) {
         if (nextList.indent <= baseIndent) {
           break;
         }
-        itemLines.push(next.slice(Math.min(baseIndent + 2, next.search(/\S/))));
+        itemLines.push(next.slice(Math.min(cur.contentIndent, next.search(/\S/))));
         i += 1;
         continue;
       }
 
-      if (/^\s+/.test(next)) {
-        const leadSpaces = next.search(/\S/);
-        itemLines.push(next.slice(Math.min(baseIndent + 2, leadSpaces)));
+      const leadSpaces = next.search(/\S/);
+      if (leadSpaces > baseIndent) {
+        itemLines.push(next.slice(Math.min(cur.contentIndent, leadSpaces)));
         i += 1;
         continue;
       }
@@ -567,18 +581,28 @@ function parseList(lines, startIndex, baseIndent, ordered, sourcePage, state) {
 
     const innerMd = itemLines.join("\n");
     const hasNestedBlock =
-      itemLines.some((ln) => /^\s*(?:[-*+]|\d+\.|```|>)/.test(ln)) ||
-      itemLines.includes("");
+      itemLines.some(
+        (ln) =>
+          /^\s*(?:[-*+]\s+|\d+\.\s+|```|>)/.test(ln) ||
+          /^\s{0,3}!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\)\s*$/.test(ln)
+      ) || itemLines.includes("");
 
     if (hasNestedBlock) {
       items.push(`<li>${parseBlocks(innerMd, sourcePage, state)}</li>`);
     } else {
       items.push(`<li>${renderInline(itemLines.join(" "), sourcePage)}</li>`);
     }
+
+    let peek = i;
+    while (peek < lines.length && !lines[peek].trim()) peek += 1;
+    const upcoming = peek < lines.length ? matchListLine(lines[peek]) : null;
+    if (upcoming && upcoming.indent === baseIndent && upcoming.ordered === ordered) {
+      i = peek;
+    }
   }
 
   return {
-    html: `<${tag}>${items.join("\n")}</${tag}>`,
+    html: `<${tag}${startAttr}>${items.join("\n")}</${tag}>`,
     nextIndex: i,
   };
 }
@@ -869,6 +893,14 @@ function buildHtmlDocument({ page, bodyHtml, title, toc }) {
 
     li + li {
       margin-block-start: 0.35rem;
+    }
+
+    li > p:first-child {
+      margin-block-start: 0;
+    }
+
+    li > p:last-child {
+      margin-block-end: 0;
     }
 
     hr {
