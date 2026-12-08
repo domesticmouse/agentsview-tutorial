@@ -292,3 +292,9 @@ $HOME/.local/bin/agentsview version
 $HOME/.local/bin/agentsview agent antigravity --help
 $HOME/.local/bin/agentsview agent antigravity install
 ```
+
+You can now ask Antigravity to inspect traces in conversations or Antigravity projects.
+
+```text
+Please review the traces in the project named agentsview.
+```
